@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { useRef } from "react";
 import { X } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -48,12 +50,11 @@ export function SpaceOutputNode({ nodeId }: { nodeId: string }) {
       {asset ? <SpaceMediaPreview key={sourceKey} asset={asset} selected={selected} hovered={hovered} active={editing ? false : undefined} zoom={zoom}
         onOpen={(asset, trigger, onClosed) => scope.view.getState().services.openMediaDetail?.(nodeId, asset, trigger, onClosed)}
         videoRef={video} />
-        : <div className={styles.empty} role="status">{assetId ? t("loading") : tc("Connect input")}</div>}
+        : !query.isError && <div className={styles.empty} role="status">{assetId ? t("loading") : tc("Connect input")}</div>}
       {source && <button type="button" className={`${styles.clear} nodrag nopan`} title={clearLabel} aria-label={clearLabel}
         disabled={!writable} onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
         onClick={event => { event.stopPropagation(); detach(); }}><X aria-hidden="true" /></button>}
-      {assetId && query.isError && <div className={`${styles.error} nodrag nopan nowheel`} role="alert">{t("loadError")}
-        <button type="button" onClick={() => { void query.refetch(); }}>{tc("Retry")}</button></div>}
+      {assetId && query.isError && <SpaceNodeErrorNotice message={t("loadError")} onRetry={() => query.refetch()} />}
     </div>
   </SpaceNodeFrame>;
 }

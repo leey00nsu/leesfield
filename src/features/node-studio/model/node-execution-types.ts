@@ -1,3 +1,4 @@
+import type { EditingCapability } from "@/shared/editing-tools/tool-contract";
 import type { AssistantItem, AssistantOutputMode } from "@/shared/generation-graph/assistant-output";
 
 export type NodeExecutionStatus =
@@ -11,6 +12,7 @@ export type NodeExecutionStatus =
 export type NodeExecutionMediaType = "image" | "audio" | "video";
 
 export type NodeExecutionDto = {
+  editingTool?: { capability: EditingCapability; key: string };
   executionId: string;
   executionKind: "generation" | "media_operation" | "assistant";
   mediaType: NodeExecutionMediaType | "text";

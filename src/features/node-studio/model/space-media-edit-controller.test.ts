@@ -14,9 +14,9 @@ function setup(saved?: SpaceEditorDocument) {
     { id: "source", kind: "input.image", configVersion: 1, config: { assetId: asset.id }, position: { x: 0, y: 0 }, selectedOutputAssetId: null },
   ] } });
   const scope = createSpaceEditorScope(session), stop = scope.start();
-  const api = { start: vi.fn(), get: vi.fn(), cancel: vi.fn().mockResolvedValue({}) }, prepare = vi.fn().mockResolvedValue(2), complete = vi.fn();
+  const api = { start: vi.fn(), get: vi.fn(), cancel: vi.fn().mockResolvedValue({}) }, prepare = vi.fn().mockResolvedValue(2), complete = vi.fn(), error = vi.fn();
   const controller = createSpaceMediaEditController({ session, api, prepare, epoch: () => scope.view.getState().epoch,
-    revision: id => scope.inputs.inputRevision(id), asset: id => id === asset.id ? asset : undefined, onComplete: complete, pollMs: 5 });
+    revision: id => scope.inputs.inputRevision(id), asset: id => id === asset.id ? asset : undefined, onComplete: complete, onError: error, pollMs: 5 });
   session.select(["source"]); controller.start(); releases.push(() => { controller.dispose(); stop(); });
   const operation = (status: DirectEditDto["status"] = "processing"): DirectEditDto => {
     const request = api.start.mock.calls[0][2];
@@ -26,7 +26,7 @@ function setup(saved?: SpaceEditorDocument) {
   };
   api.start.mockImplementation(async () => operation());
   api.get.mockImplementation(async () => operation("completed"));
-  return { session, scope, api, prepare, controller, complete, operation };
+  return { session, scope, api, prepare, controller, complete, error, operation };
 }
 afterEach(() => { releases.splice(0).forEach(fn => fn()); vi.useRealTimers(); });
 describe("direct editing draft and durable result lifecycle", () => {
@@ -100,4 +100,14 @@ describe("direct editing draft and durable result lifecycle", () => {
     expect(reopened.session.getDocument().nodes.at(-1)?.config).toMatchObject({ assetId: "cropped" });
     expect(reopened.api.start).not.toHaveBeenCalled();
   });
+});
+
+it("notifies a terminal remote failure once without submitting again", async () => {
+  const c = setup();
+  c.api.start.mockImplementation(async () => ({ ...c.operation("failed"), errorCode: "PROVIDER_FAILED" }));
+  c.controller.begin("source", asset, "image.crop"); await c.controller.confirm();
+  expect(c.error).toHaveBeenCalledOnce();
+  expect(c.api.start).toHaveBeenCalledOnce();
+  expect(c.api.get).not.toHaveBeenCalled();
+  expect(c.session.getDocument().nodes.at(-1)?.config).toMatchObject({ resultSource: { state: "failed" } });
 });

@@ -105,6 +105,7 @@ const assetInputConfigSchema = z.object({
 }).strict();
 const promptInputConfigSchema = z.object({
   text: z.string().max(20_000),
+  resultSource: resultSourceSchema.optional(),
   variableName: z.string().trim().min(1).max(128).optional(),
   ...presentationField,
 }).strict();
@@ -361,10 +362,14 @@ export const canonicalNodeRegistry: Readonly<Record<CanonicalNodeKind, NodeDefin
     input("reference", "image", { acceptedMimeTypes: imageMime }),
     output("image", "image", { acceptedMimeTypes: imageMime }),
     output("editedImage", "image", { acceptedMimeTypes: ["image/png"] }),
+    output("tool_foreground", "image", { acceptedMimeTypes: ["image/png"] }),
   ]),
   "input.audio": definition("input.audio", assetInputConfigSchema, [
     input("audio", "audio", { acceptedMimeTypes: audioMime }),
     output("audio", "audio", { acceptedMimeTypes: audioMime }),
+    output("tool_vocals", "audio", { acceptedMimeTypes: audioMime }),
+    output("tool_instrumental", "audio", { acceptedMimeTypes: audioMime }),
+    output("tool_transcript", "text"),
   ]),
   "input.video": definition("input.video", assetInputConfigSchema, [
     input("video", "video", { acceptedMimeTypes: videoMime }),
@@ -572,6 +577,10 @@ export const canonicalNodeRegistry: Readonly<Record<CanonicalNodeKind, NodeDefin
     output(videoCaptureOutputPortId, "image", { acceptedMimeTypes: ["image/png"] }),
     output("editedImage", "image", { acceptedMimeTypes: ["image/png"] }),
     output("editedVideo", "video", { acceptedMimeTypes: ["video/mp4"] }),
+    output("tool_foreground", "image", { acceptedMimeTypes: ["image/png"] }),
+    output("tool_vocals", "audio", { acceptedMimeTypes: audioMime }),
+    output("tool_instrumental", "audio", { acceptedMimeTypes: audioMime }),
+    output("tool_transcript", "text"),
   ]),
   "output.gallery": definition("output.gallery", galleryConfigSchema, [
     input("image", "image", {

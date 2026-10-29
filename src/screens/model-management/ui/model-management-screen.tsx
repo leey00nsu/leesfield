@@ -4,14 +4,16 @@ import { resolveGenerationCapabilities } from "@/shared/model-catalog/modality";
 import type { RuntimeImageModel, RuntimeVideoModel, RuntimeAudioModel } from "@/shared/model-catalog/runtime-utils";
 import { logger } from "@/shared/logging/logger.mjs";
 import { ModalWorkflowImport } from "@/features/model-management/ui/modal-workflow-import";
+import { useEditingToolManager } from "@/features/editing-tools/ui/editing-tool-manager";
 import { parameterConfigurationIssues } from "@/shared/model-catalog/parameter-contract";
 import { ModelReferenceInputLimits } from "./model-image-input-limits";
 import { ModelPrimaryTextInput } from "./model-primary-text-input";
 import { getGradioContract, assertGradioExecutable } from "@/shared/model-catalog/gradio-contract";
 import { AppPageShell } from "@/shared/ui/app-page-shell";
+import { ModelRegistrationDialog, registrationTabs, type RegistrationCategory } from "@/features/model-management/ui/model-registration-dialog";
 
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AudioLines,
@@ -20,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Sparkles,
+  FileText,
   Video,
 } from "lucide-react";
 import { gradioDiagnosticMessage } from "@/shared/model-catalog/gradio-diagnostic-message";
@@ -27,7 +30,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import {
   filterModelCatalog,
-  type ModelCatalogFilterType,
+  type ModelDisplayFilterType,
   type ModelCatalogItem,
 } from "@/features/model-management/model/model-catalog";
 import { ModelList, ModelListLoading } from "@/features/model-management/ui/model-list";
@@ -42,18 +45,7 @@ import {
   AppConfirmDialogHeader,
   AppConfirmDialogTitle,
 } from "@/shared/ui/app-confirm-dialog";
-import {
-  AppDialog,
-  AppDialogActionButton,
-  AppDialogCancelButton,
-  AppDialogContent,
-  AppDialogBody,
-  AppDialogDangerButton,
-  AppDialogDescription,
-  AppDialogFooter,
-  AppDialogHeading,
-  AppDialogTitle,
-} from "@/shared/ui/app-dialog";
+
 import {
   AppCheckbox,
   AppFormField,
@@ -399,7 +391,10 @@ export function ModelManagementScreen() {
   const tModel = useTranslations("model");
   const tAdmin = useTranslations("model.admin");
   const tCommonLabels = useTranslations("common.labels");
-  const [type, setType] = useState<ModelCatalogFilterType>("all");
+  const [type, setType] = useState<ModelDisplayFilterType>("all");
+  const [category, setCategory] = useState<RegistrationCategory>("generation");
+  const createButton = useRef<HTMLButtonElement>(null);
+  const dialogReturnFocus = useRef<HTMLElement | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [sort, setSort] = useState<ModelSortOption>("latest");
   const queryClient = useQueryClient();
@@ -435,6 +430,7 @@ export function ModelManagementScreen() {
 
   const debouncedQuery = useDebouncedValue(searchInput, 300);
   const query = debouncedQuery.trim();
+  const toolManager = useEditingToolManager({ visible: category === "tool", query, sort, type, onEditOpen: trigger => { dialogReturnFocus.current = trigger; } });
 
   const recordMap = useMemo(
     () => new Map(records.map((record) => [record.key, record])),
@@ -449,7 +445,7 @@ export function ModelManagementScreen() {
   const filteredModels = useMemo(
     () =>
       sortModelCatalogItems(
-        filterModelCatalog(displayItems, { type, query }),
+        type === "text" ? [] : filterModelCatalog(displayItems, { type, query }),
         sort,
       ),
     [displayItems, query, sort, type],
@@ -475,18 +471,22 @@ export function ModelManagementScreen() {
   }, []);
 
   const openCreateDialog = () => {
+    dialogReturnFocus.current = createButton.current;
+    toolManager.reset();
     resetDialogState();
     setDialogMode("create");
     setDraft(buildDraft("image"));
     setImportUrl("");
     setImportApiName("");
     setImportOptions([]);
-    setDialogOpen(true);
+    setDialogOpen(category === "generation");
+    if (category === "tool") toolManager.show();
   };
 
   const openEditDialog = (key: string) => {
     const record = recordMap.get(key);
     if (!record) return;
+    dialogReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : createButton.current;
     resetDialogState();
     setDialogMode("edit");
     setDraft(buildDraftFromRecord(record));
@@ -680,6 +680,7 @@ export function ModelManagementScreen() {
       }
 
       await loadModels();
+      setCategory("generation");
       setDialogOpen(false);
     } catch (error) {
       logger.error("model-management.save.failed", error);
@@ -827,13 +828,16 @@ export function ModelManagementScreen() {
     );
   })();
 
-  return (
-    <AppPageShell>
-      <h1 className="sr-only">{tModel("title.leading") + " " + tModel("title.accent")}</h1>
-      <div className="flex w-full min-w-0 flex-col gap-6">
-        <AppFilterToolbar
+  const toolbar = (<AppFilterToolbar
           filters={
             <>
+              <AppFilterSection label={locale === "ko" ? "구분" : "Category"}>
+                <AppFilterGroup>
+                  {registrationTabs(locale === "ko").map(item => <AppFilterToggle key={item.value}
+                    active={category === item.value} aria-pressed={category === item.value}
+                    onClick={() => setCategory(item.value as RegistrationCategory)}>{item.label}</AppFilterToggle>)}
+                </AppFilterGroup>
+              </AppFilterSection>
               <AppFilterSection label={tListControls("type")}>
                 <AppFilterGroup>
                   <AppFilterToggle
@@ -867,6 +871,14 @@ export function ModelManagementScreen() {
                     icon={<AudioLines className="h-4 w-4" />}
                   >
                     {tCommonLabels("audios")}
+                  </AppFilterToggle>
+                  <AppFilterToggle
+                    onClick={() => setType("text")}
+                    aria-pressed={type === "text"}
+                    active={type === "text"}
+                    icon={<FileText className="h-4 w-4" />}
+                  >
+                    {tCommonLabels("texts")}
                   </AppFilterToggle>
                   <AppFilterToggle
                     onClick={() => setType("llm")}
@@ -904,9 +916,10 @@ export function ModelManagementScreen() {
             />
           }
           searchActive={Boolean(searchInput.trim())}
-          filterChips={[...(type !== "all" ? [{label: type === "llm" ? (locale === "ko" ? "AI 어시스턴트" : "AI Assistant") : tCommonLabels(type === "image" ? "images" : type === "video" ? "videos" : "audios"), onRemove: () => setType("all")}] : []), ...(sort !== modelSortOptions[0] ? [{label: tModel("sort." + sort), onRemove: () => setSort(modelSortOptions[0])}] : [])]}
-          filterCount={Number(type !== "all") + Number(sort !== modelSortOptions[0])}
+          filterChips={[...(category === "tool" ? [{ label: locale === "ko" ? "편집 도구" : "Editing tools", onRemove: () => setCategory("generation") }] : []), ...(type !== "all" ? [{label: type === "text" ? tCommonLabels("texts") : type === "llm" ? (locale === "ko" ? "AI 어시스턴트" : "AI Assistant") : tCommonLabels(type === "image" ? "images" : type === "video" ? "videos" : "audios"), onRemove: () => setType("all")}] : []), ...(sort !== modelSortOptions[0] ? [{label: tModel("sort." + sort), onRemove: () => setSort(modelSortOptions[0])}] : [])]}
+          filterCount={Number(category === "tool") + Number(type !== "all") + Number(sort !== modelSortOptions[0])}
           onResetFilters={() => {
+            setCategory("generation");
             setType("all");
             setSort(modelSortOptions[0]);
           }}
@@ -917,7 +930,7 @@ export function ModelManagementScreen() {
             size="md"
             isLoading={loadState === "loading"}
             loadingText={tAdmin("toolbar.reloading")}
-            onClick={loadModels}
+            onClick={() => {if(category==="tool")toolManager.reload();else void loadModels();}}
             className="shrink-0 self-end"
           >
             <RefreshCw className="h-4 w-4" />
@@ -927,37 +940,31 @@ export function ModelManagementScreen() {
             type="button"
             size="md"
             variant="brand"
+            ref={createButton}
             onClick={openCreateDialog}
             className="shrink-0 self-end"
           >
             <Plus className="h-4 w-4" />
             {tAdmin("toolbar.create")}
           </AppButton>
-        </AppFilterToolbar>
+        </AppFilterToolbar>);
 
-        {content}
-      </div>
+  return (
+    <AppPageShell>
+      <h1 className="sr-only">{tModel("title.leading") + " " + tModel("title.accent")}</h1>
+      {toolbar}
+      {category === "generation" ? content : toolManager.list}
 
-      <AppDialog
-        open={dialogOpen}
-        onOpenChange={(open) => (!open ? closeDialog() : undefined)}
-      >
-        <AppDialogContent stableHeight showCloseButton={false}>
-          <AppDialogHeading>
-              <AppDialogDescription>
-                {dialogMode === "create"
-                  ? tAdmin("dialog.createTitle")
-                  : tAdmin("dialog.editTitle")}
-              </AppDialogDescription>
-              <AppDialogTitle className="truncate">
-                {draft.label || draft.key || tAdmin("dialog.untitled")}
-              </AppDialogTitle>
-              <p className="mt-1 text-xs font-sans text-gray-500">
-                {draft.key ? `#${draft.key}` : tAdmin("dialog.helper")}
-              </p>
-          </AppDialogHeading>
-
-          <AppDialogBody className="space-y-6">
+      <ModelRegistrationDialog open={dialogOpen || toolManager.open} onClose={toolManager.open ? toolManager.close : closeDialog}
+        mode={toolManager.open ? toolManager.editingKey ? "edit" : "create" : dialogMode} category={toolManager.open ? "tool" : "generation"}
+        onCategoryChange={value => {
+          if (value === "tool") { setDialogOpen(false); toolManager.show(); }
+          else { toolManager.close(); setDialogMode("create"); setDialogOpen(true); }
+        }}
+        title={toolManager.open ? toolManager.draft.label : draft.label} modelKey={toolManager.open ? toolManager.draft.key : draft.key}
+        busy={toolManager.open ? toolManager.busy : isSaving || isDeleting} saving={toolManager.open ? toolManager.saving : isSaving} deleting={toolManager.open ? toolManager.deleting : isDeleting}
+        returnFocus={dialogReturnFocus} onDelete={toolManager.open ? toolManager.requestDelete : handleDelete} onSave={toolManager.open ? async () => { if (await toolManager.save()) setCategory("tool"); } : handleSave}>
+        {toolManager.open ? toolManager.form : <>
             {dialogMode === "create" ? (
               <div className="rounded-2xl border border-white/10 bg-background-dark/60 p-4">
                 <div className="text-xs font-sans uppercase tracking-widest text-gray-500">
@@ -1197,40 +1204,9 @@ export function ModelManagementScreen() {
             {deleteError || saveError ? (
               <p className="text-xs text-red-300">{deleteError ?? saveError}</p>
             ) : null}
-          </AppDialogBody>
-
-          <AppDialogFooter>
-            {dialogMode === "edit" ? (
-              <AppDialogDangerButton
-                type="button"
-                size="sm"
-                onClick={handleDelete}
-                isLoading={isDeleting}
-                loadingText={tAdmin("dialog.deleting")}
-                className="sm:mr-auto"
-              >
-                {tAdmin("dialog.delete")}
-              </AppDialogDangerButton>
-            ) : null}
-            <AppDialogCancelButton
-              type="button"
-              size="sm"
-              onClick={closeDialog}
-            >
-              {tAdmin("dialog.cancel")}
-            </AppDialogCancelButton>
-            <AppDialogActionButton
-              type="button"
-              onClick={handleSave}
-              isLoading={isSaving}
-              loadingText={tAdmin("dialog.saving")}
-              size="sm"
-            >
-              {tAdmin("dialog.save")}
-            </AppDialogActionButton>
-          </AppDialogFooter>
-        </AppDialogContent>
-      </AppDialog>
+          </>}
+      </ModelRegistrationDialog>
+      {toolManager.confirmation}
       <AppConfirmDialog
         open={deleteDialogOpen}
         onOpenChange={(open) => {

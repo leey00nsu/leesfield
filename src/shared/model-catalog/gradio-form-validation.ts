@@ -9,10 +9,10 @@ export function gradioFieldLabel(field: GradioContract["inputs"][number], locale
   return field.required ? label.replace(/\s*\((?:optional|선택|선택 사항)\)/gi, "").trim() : label;
 }
 
-export function gradioFormError(contract: GradioContract, values: {prompt?: string; dynamicParams?: Record<string, unknown>}, scope: "form" | "options" = "form"): string | null {
-  if (scope === "options") contract = {...contract, inputRules: undefined, inputGroups: undefined, inputs: contract.inputs.filter(field=>!field.canonical && !field.hidden)};
+export function gradioFormError(contract: GradioContract, values: {prompt?: string; dynamicParams?: Record<string, unknown>}, scope: "form" | "options" | "configuration" = "form"): string | null {
+  if (scope !== "form") contract = {...contract, inputRules: undefined, inputGroups: undefined, inputs: contract.inputs.filter(field=>!field.canonical && !field.hidden && (scope !== "configuration" || !["file", "files", "gallery"].includes(field.kind)))};
   try {
-    assertGradioExecutable(contract);
+    if (scope !== "configuration") assertGradioExecutable(contract);
     const inputs = gradioInputValues(contract, values);
     for (const field of contract.inputs) {
       const value = inputs[field.name];

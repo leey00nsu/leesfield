@@ -107,6 +107,12 @@ test.each(dimensions)("B16 real audio decoding, seek, speed, volume and keyboard
   await userEvent.keyboard("{Escape}");
   await page.getByRole("button", { name: "Volume", exact: true }).click();
   const volume = page.getByRole("slider", { name: "Volume", exact: true });
+  const track = volume.element().closest('[role="group"]')!.firstElementChild!;
+  const trackBox = track.getBoundingClientRect();
+  const hit = document.elementFromPoint(trackBox.x + trackBox.width / 2, trackBox.y + trackBox.height / 2);
+  expect(track.contains(hit)).toBe(true);
+  await page.elementLocator(track).click();
+  expect(audio.volume).toBeCloseTo(.5, 1);
   (volume.element() as HTMLElement).focus(); await userEvent.keyboard("{Home}");
   expect(audio.volume).toBe(0); expect(audio.muted).toBe(true);
   await userEvent.keyboard("{End}"); expect(audio.volume).toBe(1); expect(audio.muted).toBe(false);

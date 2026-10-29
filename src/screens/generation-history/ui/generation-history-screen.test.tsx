@@ -673,6 +673,25 @@ it.each(["개 대신 고양이로", ""])("shows a readonly preset chip and user 
   expect(screen.queryByRole("button",{name:/프리셋 제거/})).not.toBeInTheDocument();
 });
 
+it.each(["", "완료된 전사"])("opens transcript %j as text history with its audio provenance", async outputText => {
+  const item = { ...detailFixture, id: "transcript-result", type: "text", origin: "edit", model: null, prompt: "전사", outputText,
+    resultUrl: null, thumbnailUrl: null, assetId: null, graphId: "tool-space", graphNodeId: "transcript-node", sourceAssetIds: ["original-audio"] };
+  useGenerationHistoryListMock.mockReturnValue({ items: [item], isLoading: false, hasNextPage: false, error: null, sentinelRef: { current: null }, removeItem: vi.fn() });
+  const fetch = vi.fn(async () => Response.json({ item })); vi.stubGlobal("fetch", fetch);
+  const user = userEvent.setup(); renderWithIntl(<GenerationHistoryScreen />);
+  await user.click(screen.getByRole("button", { name: "필터" })); await user.click(screen.getByRole("combobox", { name: "유형" }));
+  await user.click(await screen.findByRole("option", { name: "전사" }));
+  expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({ type: "text" }));
+  await user.keyboard("{Escape}"); await user.click(screen.getByRole("button", { name: "open detail" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getAllByText(outputText || "인식된 음성이 없습니다.").length).toBeGreaterThan(0);
+  expect(within(dialog).queryByRole("button", { name: "저장" })).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
+  await user.click(within(dialog).getByRole("tab", { name: "히스토리" }));
+  expect(within(dialog).getByText("original-audio")).toBeInTheDocument();
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/history/transcript-result?type=text&origin=edit&view=detail", expect.anything()));
+});
+
 it("queries assistant history from the type dropdown and opens its text result without asset editing",async()=>{
   const item={...detailFixture,id:"assistant-result",type:"assistant",model:"test-model",prompt:"Summarize the campaign",inputText:"The source text",outputText:"A completed assistant result",resultUrl:null,thumbnailUrl:null,assetId:null,graphId:"assistant-space",graphNodeId:"assistant-node",sourceAssetIds:["assistant-input"],assistantSettings:{outputMode:"list"}};
   useGenerationHistoryListMock.mockReturnValue({items:[item],isLoading:false,hasNextPage:false,error:null,sentinelRef:{current:null},removeItem:vi.fn()});

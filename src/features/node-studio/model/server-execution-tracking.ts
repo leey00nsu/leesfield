@@ -105,7 +105,7 @@ export function generationInputIdentity(graph: { nodes: Array<{ id: string; kind
     const config = node.config && typeof node.config === "object" && !Array.isArray(node.config) ? { ...node.config } : {};
     delete (config as Record<string, unknown>).presentation;
     nodes.push({ id, kind: node.kind, config, ...(id !== nodeId ? { output: node.selectedOutputAssetId } : {}) });
-    if (["input.image", "input.video", "input.audio"].includes(node.kind) && (config as Record<string, unknown>).resultSource) return;
+    if (["input.image", "input.video", "input.audio", "input.prompt"].includes(node.kind) && (config as Record<string, unknown>).resultSource) return;
     for (const edge of graph.edges.filter(item => item.targetNodeId === id).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))) {
       edges.push({ source: edge.sourceNodeId, target: edge.targetNodeId, sourcePort: edge.sourcePortId, targetPort: edge.targetPortId, order: edge.sortOrder, paused: edge.hasPause ?? false });
       visit(edge.sourceNodeId);

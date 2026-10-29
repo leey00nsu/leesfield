@@ -26,6 +26,6 @@ export function ConsolePagination({page,previous,next,busy}:{page:number;previou
 }
 
 export function ConsoleJobStatus({job}:{job:Pick<ConsoleJob,"kind"|"status"|"sourceStatus"|"primaryReason">}) {
-  const value=job.primaryReason==="GROUP_BLOCKED"||job.primaryReason==="GROUP_CLOSED"?"blocked":job.kind==="storage_cleanup"&&job.status==="cancelled"&&job.sourceStatus==="linked"?"cleanup_released":job.status==="suspended"&&job.kind==="storage_cleanup"?job.sourceStatus==="linked"?"file_linked":job.sourceStatus==="uploading"?"upload_grace":job.status:job.status;
+  const value=job.status==="active"&&job.sourceStatus==="cancelled"?"cancellation_pending":job.status==="active"&&job.sourceStatus==="failed"?"reconciliation_required":job.primaryReason==="GROUP_BLOCKED"||job.primaryReason==="GROUP_CLOSED"?"blocked":job.kind==="storage_cleanup"&&job.status==="cancelled"&&job.sourceStatus==="linked"?"cleanup_released":job.status==="suspended"&&job.kind==="storage_cleanup"?job.sourceStatus==="linked"?"file_linked":job.sourceStatus==="uploading"?"upload_grace":job.status:job.status;
   return <ConsoleStatus value={value}/>;
 }

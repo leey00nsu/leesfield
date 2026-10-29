@@ -1,6 +1,7 @@
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { decodeBase64DataUrl, GENERATION_OUTPUT_LIMITS, mapBoundedMediaOutputs } from "@/server/http/bounded-io";
 import { mapWithConcurrency } from "@/server/http/bounded-body";
+import { probeMp3Duration } from "./mp3-duration-probe";
 
 function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
@@ -26,6 +27,8 @@ export async function audioOutputMetadata(dataUrls: string[], meta?: { duration_
     } finally {
       input?.dispose();
     }
+    const duration = await probeMp3Duration(buffer);
+    if (duration !== undefined) return Math.round(duration * 1_000) / 1_000;
     return dataUrls.length === 1 ? positive(meta?.duration_sec) : undefined;
   });
 }

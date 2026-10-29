@@ -12,6 +12,20 @@ import {
 export type ModelCatalogType = "image" | "video" | "audio" | "llm";
 export type ModelCatalogFilterType = "all" | ModelCatalogType;
 
+/** Presentation only; text results are not generation model registrations. */
+export type ModelDisplayType = ModelCatalogType | "text";
+export type ModelDisplayFilterType = "all" | ModelDisplayType;
+export interface ModelDisplayItem {
+  type: ModelDisplayType;
+  key: string;
+  label: string;
+  provider: string;
+  isActive: boolean;
+  isDefault: boolean;
+  modalities: readonly string[];
+  audioReference?: boolean;
+}
+
 interface BaseModelCatalogItem {
   type: ModelCatalogType;
   key: string;

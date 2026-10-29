@@ -1,3 +1,4 @@
+import { observeErrorToasts, latestToastAction, retryToast } from "@/test-utils/toast-recovery";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -710,8 +711,9 @@ describe("SpaceMediaPreview audio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play" })); expect(audio.paused).toBe(false);
     Object.defineProperty(audio, "error", { configurable: true, value: { code: 4, message: "Unsupported audio" } });
     fireEvent.error(audio);
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not play the audio. Try again.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await latestToastAction();
+    await retryToast();
     expect(audio.play).toHaveBeenCalledTimes(2);
   });
 
@@ -726,3 +728,5 @@ describe("SpaceMediaPreview audio", () => {
     expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
   });
 });
+
+beforeEach(observeErrorToasts);

@@ -192,6 +192,7 @@ export type MediaOperationDto = {
   errorCode: string | null;
   outputAssetIds: string[];
   outputBindings?: Array<{ portId: string; sortOrder: number; assetId: string | null }>;
+  outputText?: string | null;
   inputs: Array<{
     assetId: string;
     portId: string;

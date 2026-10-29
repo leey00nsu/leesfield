@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { useTranslations } from "next-intl";
 import { useMediaAsset } from "@/features/media-assets/hook/use-media-assets";
 import { isUnavailableEditNodeKind } from "@/shared/generation-graph/node-availability";
@@ -15,16 +17,13 @@ type SavedResult = { assetId: string; portId: string | null; sortOrder: number |
 function SavedMedia({ nodeId, result, selectedAssetId, selected, hovered, zoom }: {
   nodeId: string; result: SavedResult; selectedAssetId: string | null; selected: boolean; hovered: boolean; zoom: number;
 }) {
-  const scope = useSpaceEditor(), query = useMediaAsset(result.assetId), t = useTranslations("nodeStudio.mediaNodes"), tc = useCanvasTranslation();
+  const scope = useSpaceEditor(), query = useMediaAsset(result.assetId), t = useTranslations("nodeStudio.mediaNodes");
   return <div className={styles.result} data-saved-asset={result.assetId} data-output-port={result.portId ?? undefined}
     data-output-index={result.sortOrder ?? undefined} data-selected-output={result.assetId === selectedAssetId}>
     {query.data ? <SpaceMediaPreview asset={query.data} selected={selected} hovered={hovered} zoom={zoom}
       onOpen={(asset, trigger, onClosed) => scope.view.getState().services.openMediaDetail?.(nodeId, asset, trigger, onClosed)} />
-      : <p className={styles.placeholder} role="status">{query.isError ? t("loadError") : t("loading")}</p>}
-    {query.isError && <div className={styles.error} role="alert">{t("loadError")}
-      <button type="button" className="nodrag nopan" onPointerDown={event => event.stopPropagation()}
-        onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void query.refetch(); }}>{tc("Retry")}</button>
-    </div>}
+      : !query.isError && <p className={styles.placeholder} role="status">{t("loading")}</p>}
+    {query.isError && <SpaceNodeErrorNotice message={t("loadError")} onRetry={() => query.refetch()} />}
   </div>;
 }
 

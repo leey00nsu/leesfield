@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 /* Gallery layout and lightbox behavior adapted from Node Banana's OutputGalleryNode.
  * Copyright (c) 2026 William Falloon. MIT License.
  *
@@ -33,7 +35,7 @@ import { VariantImage } from "@/shared/media-assets/variant-image";
 import { AppMediaPreviewLoading } from "@/shared/ui/app-media-preview-loading";
 import { AppVideoPlayer } from "@/shared/ui/app-video-player";
 import { AppAudioWaveform } from "@/shared/ui/app-audio-waveform";
-import { GenerationPending } from "@/shared/ui/generation-canvas";
+import { SpaceNodePending } from "./space-node-pending";
 import { spaceFilmstripKey, spaceFilmstripScheduler, type SpaceFilmstripSpec } from "../../lib/space-filmstrip";
 import { spaceNodeSize } from "../../model/space-editor-flow";
 import { findSpaceNodeCatalogItem } from "../../model/space-editor-catalog";
@@ -106,23 +108,17 @@ function GalleryTile({ item, index, query, active, onHover, onOpen }: {
         </> : item.type === "audio" && available ? <AppAudioWaveform src={asset.url} asset={asset} active={poster.visible} className={styles.audioWaveform} />
           : <span className={styles.placeholder}>{!error && <AppMediaPreviewLoading />}</span>}
     </button>
-    {error && <div className={styles.tileError} role="alert"><span>{t("loadError")}</span>
-      <button type="button" onClick={() => {
+    {error && <SpaceNodeErrorNotice message={t("loadError")} onRetry={() => {
         if (posterFailed) spaceFilmstripScheduler.retry(poster.key);
         else { setImage(value => ({ ...value, failed: false, attempt: value.attempt + 1 })); void query?.refetch(); }
-      }}>{tc("Retry")}</button>
-    </div>}
+      }} />}
   </div>;
 }
 
-function GalleryStatusTile({ entry }: { entry: GalleryStatus }) {
-  const t = useTranslations("nodeStudio.mediaNodes");
+function GalleryStatusTile({ entry, onCancel, disabled }: { entry: GalleryStatus; onCancel(): void; disabled: boolean }) {
   return <div className={cn(styles.tile, styles.resultSlot)} data-gallery-result={entry.resultId}
     data-gallery-state={entry.state} data-gallery-type={entry.type} aria-busy={entry.state === "pending"}>
-    {entry.state === "pending" ? <GenerationPending status="processing" />
-      : <span className={styles.resultMessage} role={entry.state === "failed" ? "alert" : "status"}>
-        {t(entry.state === "failed" ? "resultFailed" : "resultCancelled")}
-      </span>}
+    {entry.state === "pending" && <SpaceNodePending state={{ active: true, status: "processing" }} onCancel={onCancel} disabled={disabled} />}
   </div>;
 }
 
@@ -203,7 +199,10 @@ export function SpaceGalleryNode({ nodeId }: { nodeId: string }) {
           active={selected && !disposed && !lightbox && hovered?.scope === scope && hovered.epoch === epoch && hovered.key === entry.key}
           onHover={active => setHovered(previous => active ? { scope, epoch, key: entry.key } : previous?.key === entry.key ? null : previous)}
           onOpen={element => setLightbox({ scope, epoch, index: itemIndices.get(entry.key)!, items, returnFocus: element })} />
-          : <GalleryStatusTile key={entry.key} entry={entry} />)}</div></div>
+          : <GalleryStatusTile key={entry.key} entry={entry} disabled={!writable} onCancel={() => {
+            const producer = scope.inputs.galleryResultItems(nodeId)?.find(item => item.id === entry.resultId)?.nodeId;
+            if (producer) return scope.view.getState().services.cancelNode?.(producer);
+          }} />)}</div></div>
       </> : <div className={styles.empty}>{tc("Connect image, video, or audio nodes to view gallery")}</div>}
     </div>
     {index !== null && lightbox && <MediaAssetDetail assetId={items[index].assetId} title={tc("Output Gallery")} autoPlay writable={writable && !disposed}

@@ -34,6 +34,10 @@ import { AppDialog, AppDialogActionButton, AppDialogCancelButton, AppDialogConte
 import { NodeTextEditor } from "@/shared/ui/node-text-editor";
 import { useSpaceEditor, useSpaceInputRevision, useSpaceResolvedInput, useSpaceSelector, useSpaceViewSelector, type SpaceEditorScope } from "../space-editor-provider";
 import { SpaceNodeFrame } from "./space-node-frame";
+import { useSpaceEditingTool } from "../space-editing-tool-provider";
+import { SpaceNodePending } from "./space-node-pending";
+import { useSpaceNodeExecutionState, type SpaceNodeExecutionState } from "./space-node-execution-status";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 import styles from "./space-node-text.module.css";
 
 function record(value: unknown): Record<string, unknown> {
@@ -79,14 +83,19 @@ function useConstructorSources(nodeId: string, enabled: boolean): PromptSource[]
 export function SpaceTextNode({ nodeId }: { nodeId: string }) {
   const node = useSpaceSelector(state => state.nodeById.get(nodeId));
   const spaceId = useSpaceSelector(state => state.id);
+  const runtime = useSpaceSelector(state => state.runtimeByNode.get(nodeId));
+  const executionState = useSpaceNodeExecutionState(node, runtime);
+  const binding = record(record(node?.config).resultSource);
+  const pending = node?.kind === "input.prompt" && typeof binding.portId === "string" && isToolOutputPort(binding.portId) && executionState.active;
   if (!node || !["note.memo", "input.prompt", "process.promptConstructor"].includes(node.kind)) return null;
-  return <SpaceNodeFrame nodeId={nodeId} style={node.kind === "note.memo" ? memoColors(record(node.config).backgroundColor) : undefined}>
-    <TextBody key={`${spaceId}:${nodeId}:${node.kind}`} nodeId={nodeId} kind={node.kind} config={record(node.config)} />
+  return <SpaceNodeFrame nodeId={nodeId} fullBleed={pending} style={node.kind === "note.memo" ? memoColors(record(node.config).backgroundColor) : undefined}>
+    <TextBody key={`${spaceId}:${nodeId}:${node.kind}`} nodeId={nodeId} kind={node.kind} config={record(node.config)} pending={pending} executionState={executionState} />
   </SpaceNodeFrame>;
 }
 
-function TextBody({ nodeId, kind, config }: { nodeId: string; kind: string; config: Record<string, unknown> }) {
+function TextBody({ nodeId, kind, config, pending, executionState }: { nodeId: string; kind: string; config: Record<string, unknown>; pending: boolean; executionState: SpaceNodeExecutionState }) {
   const scope = useSpaceEditor(), tc = useCanvasTranslation();
+  const tool = useSpaceEditingTool();
   const writable = useSpaceSelector(state => state.writable);
   const expanded = useSpaceViewSelector(state => state.expandedNodeIds.has(nodeId));
   const sources = useConstructorSources(nodeId, kind === "process.promptConstructor");
@@ -95,13 +104,13 @@ function TextBody({ nodeId, kind, config }: { nodeId: string; kind: string; conf
   const incoming = useSpaceResolvedInput(nodeId, inputs => kind === "input.prompt" ? inputs.promptInput(nodeId) : { connected: false, text: null });
   const field = constructor ? "template" : "text";
   const text = incoming.connected ? incoming.text ?? "" : string(config[field]);
-  const disabled = !writable || incoming.connected;
+  const disabled = !writable || incoming.connected || pending;
   const label = memo ? tc("Memo") : incoming.connected ? tc("Text from connected Prompt node") : tc("Describe what to generate...");
   const patch = (value: string) => {
     if (!scope.session.getSnapshot().writable || (kind === "input.prompt" && scope.inputs.promptInput(nodeId).connected)) return;
     scope.session.dispatch({ type: "node.config.patch", nodeId, patch: { [field]: value } });
   };
-  return <div className={cn(styles.body, memo && styles.memo)} style={memo ? memoColors(config.backgroundColor) : undefined} onFocusCapture={event => {
+  return <div className={cn(styles.body, memo && styles.memo, "relative")} style={memo ? memoColors(config.backgroundColor) : undefined} onFocusCapture={event => {
     // Entering a text body also selects its node, so Escape can return to
     // canvas commands without losing the target the user just edited.
     if (event.target instanceof Element && event.currentTarget.contains(event.target)
@@ -120,6 +129,8 @@ function TextBody({ nodeId, kind, config }: { nodeId: string; kind: string; conf
           {string(config.variableName) ? `@${config.variableName}` : tc("Add variable")}
         </AppButton>
       </div> : <></>} />
+    {pending && <SpaceNodePending state={executionState} data-space-tool-text-pending="" disabled={!writable}
+      onCancel={tool ? () => tool.cancelResult(nodeId) : undefined} />}
     {naming && <VariableNameDialog nodeId={nodeId} name={string(config.variableName)} onClose={() => setNaming(false)} />}
     {expanded && !memo && <ExpandedTextEditor nodeId={nodeId} field={field} initialText={text} sources={sources} disabled={disabled}
       onClose={() => closeExpanded(scope, nodeId)} />}

@@ -21,6 +21,8 @@ import {
 } from "@/server/http/bounded-io";
 import { mapWithConcurrency } from "@/server/http/bounded-body";
 import { uploadLeemageFile } from "@/server/shared/leemage-bounded-upload";
+import type { GeneratedMediaArtifact } from "@/server/media-assets/generated-media-artifact";
+import { TOOL_MAX_AUDIO_DURATION_MS } from "@/shared/editing-tools/tool-contract";
 
 const MISSING_LEEMAGE_MESSAGE =
   "Leemage 저장소 설정이 없어 결과가 히스토리에 저장되지 않습니다.";
@@ -115,6 +117,23 @@ function resolveFileUrl(file: { url: string | null }) {
     throw new Error("업로드된 오디오 URL을 찾을 수 없습니다.");
   }
   return file.url;
+}
+
+export async function uploadMediaOperationAudios(requestId: string, dataUrls: string[]): Promise<GeneratedMediaArtifact[]> {
+  const client = getLeemageClient(), { projectId } = getLeemageConfig();
+  const durations = await audioOutputMetadata(dataUrls);
+  const bounded = await mapBoundedMediaOutputs(dataUrls, "audio", async value => value);
+  if (durations.some(duration => duration === undefined||duration*1000>TOOL_MAX_AUDIO_DURATION_MS)) throw new Error("TOOL_OUTPUT_AUDIO_INVALID");
+  const artifacts: GeneratedMediaArtifact[] = [];
+  for (const [index, dataUrl] of bounded.entries()) {
+    const { contentType, buffer } = parseDataUrl(dataUrl), mime = resolveAudioMime({ contentType, buffer });
+    const file = await uploadLeemageFile(client, projectId, buildUploadFile(buffer, requestId + "-" + (index + 1) + "." + resolveAudioExtension(mime), mime), {
+      cleanup: { requestId, reason: "media_operation_output" },
+    });
+    artifacts.push({ type: "audio", storageProvider: "leemage", storageObjectId: file.id, storageUrl: resolveFileUrl(file),
+      mimeType: mime, bytes: file.size, width: null, height: null, durationMs: Math.round(durations[index]! * 1000) });
+  }
+  return artifacts;
 }
 
 async function uploadGeneratedAudios(

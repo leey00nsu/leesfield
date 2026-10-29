@@ -1,3 +1,4 @@
+import { editingCapabilitySchema } from "@/shared/editing-tools/tool-contract";
 import { Prisma } from "@prisma/client";
 import type { ConsoleJob, ConsoleReason } from "@/shared/api/job-queue-console-contract";
 
@@ -12,15 +13,18 @@ export const consoleJobSelect = {
 } satisfies Prisma.QueueJobSelect;
 type JobRow = Prisma.QueueJobGetPayload<{ select: typeof consoleJobSelect }>;
 export type ConsoleSource = {
+  operationType?: string | null;
   id: string | null; status: string; model: string | null; graphId: string | null; nodeId: string | null;
   origin: ConsoleJob["origin"]; title: string | null;
   sourceRequestId: string | null; requestId: string | null;
 };
 const iso = (value: Date | null) => value?.toISOString() ?? null;
 export function projectConsoleJob(job: JobRow, source: ConsoleSource | undefined, reasons: ConsoleReason[]): ConsoleJob {
+  const capability = source?.operationType?.startsWith("tool.") ? editingCapabilitySchema.safeParse(source.operationType.slice(5)) : null;
   const group = job.orderGroup;
   const attempt = job.currentAttempt;
   return {
+    ...(capability?.success ? { editingTool: { capability: capability.data, key: job.resources.find(r => r.resourceKey.startsWith("editing-tool:"))?.resourceKey.slice(13) ?? null } } : {}),
     id: job.id, kind: job.kind, status: job.status, version: job.version, cycle: job.cycle,
     sourceType: job.sourceType, sourceId: job.sourceId, sourceRevision: job.sourceRevision,
     executionType: job.executionType, executionId: job.executionId,

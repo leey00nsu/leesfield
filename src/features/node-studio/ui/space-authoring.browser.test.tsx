@@ -1,9 +1,46 @@
-import { expect, test } from "vitest";
+import { cleanup, render } from "@testing-library/react";
+import { intl } from "@/test-utils/space-browser";
+import { AuditCanvas, auditCases, auditStates } from "./space-node-body-audit.stories";
+import { canonicalNodeKinds } from "@/shared/generation-graph/node-registry";
+import { isTemporarilyHiddenEditNodeKind, isUnavailableEditNodeKind } from "@/shared/generation-graph/node-availability";
+import { toast } from "sonner";
+import { expect, test, vi } from "vitest";
+import { act } from "@testing-library/react";
+import type { NodeExecutionDto } from "../model/node-execution-types";
 import { commands, page, userEvent } from "vitest/browser";
-import { browserCatalog, mountSpace, node, imageModel, videoModel } from "@/test-utils/space-browser";
+import { browserCatalog, mountSpace, node, imageModel, videoModel, audioModel, llm } from "@/test-utils/space-browser";
 import { settledBounds } from "@/test-utils/browser-layout";
 
 const dimensions = [390, 1440];
+for (const width of [390, 1440]) for (const type of ["image", "video", "audio", "assistant"] as const) {
+  test(`common ${type} pending, Cancel and failure at ${width}px`, async () => {
+    await page.viewport(width, 844);
+    const model = { image: imageModel, video: videoModel, audio: audioModel, assistant: llm }[type];
+    const execution: NodeExecutionDto = { executionId: "consistent-run", graphNodeId: "generator", executionKind: type === "assistant" ? "assistant" : "generation",
+      mediaType: type === "assistant" ? "text" : type, status: "processing", progress: 35, modelKey: model.key, outputAssetIds: [], errorCode: null, createdAt: new Date().toISOString() };
+    const cancel = vi.fn();
+    const c = await mountSpace({ locale: "ko", selected: "generator", nodes: [node("generator", `generate.${type}`, { modelKey: model.key, prompt: "보존할 원본 문장", ...(type === "assistant" ? { outputMode: "text" } : { parameters: {} }) })], executions: { generator: [execution] }, services: { cancelNode: cancel } });
+    const frame = document.querySelector('[data-space-node-id="generator"] [data-space-node-body]')!;
+    const pending = frame.querySelector('[data-space-node-pending][data-editor]')!;
+    await expect.element(page.elementLocator(pending)).toBeVisible();
+    const button = page.elementLocator(pending).getByRole("button", { name: "취소", exact: true });
+    await page.elementLocator(frame).click({ position: { x: 10, y: 10 } });
+    const box = button.element().getBoundingClientRect();
+    expect(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button")).toBe(button.element());
+    await page.screenshot({ path: `../../../../.next/browser-components/screenshots/consistent-${type}-processing-${width}.png` });
+    await button.click();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("generator");
+    await act(async () => { c.session.patchRuntime("generator", { execution: { ...execution, status: "cancelled" } }); });
+    await expect.poll(() => frame.querySelector('[data-space-node-pending]')).toBeNull();
+    await act(async () => { c.session.patchRuntime("generator", { execution: { ...execution, status: "failed", errorCode: "PRIVATE_PROVIDER_DETAIL" } }); });
+    expect(frame.querySelector('[role="alert"]')).toBeNull();
+    expect(frame.textContent).not.toContain("PRIVATE_PROVIDER_DETAIL");
+    await page.screenshot({ path: `../../../../.next/browser-components/screenshots/consistent-${type}-failed-${width}.png` });
+    await act(async () => { c.session.patchRuntime("generator", { execution: { ...execution, status: "completed", progress: 100, ...(type === "assistant" ? { outputText: "완료된 결과 문장", outputMode: "text" as const } : {}) } }); });
+    await page.screenshot({ path: `../../../../.next/browser-components/screenshots/consistent-${type}-completed-${width}.png` });
+    expect(c.session.getDocument().nodes[0].config).toMatchObject({ prompt: "보존할 원본 문장" });
+  });
+}
 const el = (selector: string) => {
   const found = document.querySelectorAll(selector);
   expect(found.length, selector).toBe(1);
@@ -202,3 +239,37 @@ test.each(["en", "ko"] as const)("B04 incompatible video input uses a public toa
     ? "이 입력을 받을 수 있는 모델이 없습니다" : "There are no models that can accept this input");
   expect(session.getDocument()).toBe(original);
 });
+
+for (const width of [390, 1440]) test(`all node bodies exclude terminal messages and retry UI at ${width}px`, async () => {
+  await page.viewport(width, 844);
+  expect(auditCases.filter(c => canonicalNodeKinds.includes(c.kind as typeof canonicalNodeKinds[number])).map(c => c.kind)).toEqual(expect.arrayContaining([...canonicalNodeKinds]));
+  for (const c of auditCases) for (const phase of auditStates(c.id)) {
+    const view = render(intl(<div style={{ height: "100vh", width: "100vw" }}><AuditCanvas caseId={c.id} phase={phase} /></div>, "ko"));
+    await page.getByRole("button", { name: "전체 보기", exact: true }).click();
+    if (isTemporarilyHiddenEditNodeKind(c.kind)) {
+      expect(view.container.querySelector('[data-space-node-id="audit"]')).toBeNull();
+      await page.screenshot({ path: `../../../../.next/browser-components/screenshots/body-audit-${c.id}-${phase}-${width}.png` });
+      view.unmount(); cleanup(); toast.dismiss(); continue;
+    }
+    await expect.poll(() => view.container.querySelector('[data-space-node-id="audit"]'), { timeout: 5000 }).not.toBeNull();
+    const root = view.container.querySelector('[data-space-node-id="audit"]')!;
+    await expect.element(page.elementLocator(root)).toBeVisible();
+    const body = root.querySelector('[data-space-node-body]')!;
+    expect(body, c.id + phase).toBeTruthy();
+    expect(body.querySelector('[role="alert"], [data-space-node-retry], [data-slot="prompt-message"]'), c.id + phase).toBeNull();
+    expect(body.textContent, c.id + phase).not.toMatch(/생성이 취소되었습니다|Generation was cancelled|PRIVATE_(READ|PROVIDER)|불러오지 못했습니다|재생하지 못했습니다/);
+    expect([...body.querySelectorAll('button')].some(b => /^(Retry|다시s?시도|재시도)$/i.test(b.textContent?.trim() ?? "")), c.id + phase).toBe(false);
+    expect(Boolean(root.querySelector('[data-space-retired]')), c.id + phase).toBe(isUnavailableEditNodeKind(c.kind) || c.id === "unsupported");
+    if (phase === "processing" && (c.id.startsWith("tool.") || c.id.startsWith("result.") || c.kind.startsWith("generate.") || c.kind === "edit.video.extractFrames" || c.kind === "output.gallery")) expect(body.querySelector('[data-space-node-pending]'), c.id + phase).not.toBeNull();
+    if (phase === "read-error") expect(document.querySelectorAll("[data-sonner-toast]").length, c.id + phase).toBeGreaterThan(0);
+    if (phase === "playback-error") {
+      const media = body.querySelector('audio,video') as HTMLMediaElement;
+      expect(media, c.id + phase).not.toBeNull();
+      if (media) { Object.defineProperty(media, "error", { configurable: true, value: { code: 4 } }); await act(async () => { media.dispatchEvent(new Event("error")); }); }
+      expect(body.querySelector('[role="alert"]')).toBeNull();
+      expect(body.textContent).not.toMatch(/재생하지 못했습니다|Could not play/);
+    }
+    await page.screenshot({ path: `../../../../.next/browser-components/screenshots/body-audit-${c.id}-${phase}-${width}.png` });
+    view.unmount(); cleanup(); toast.dismiss();
+  }
+}, 180_000);

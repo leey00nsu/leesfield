@@ -1,7 +1,9 @@
 "use client";
+import { editingToolLabels } from "@/shared/editing-tools/tool-contract";
+
 import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import type { ConsoleAction, ConsoleAttempt, ConsoleDeadLetter, ConsoleJobDetail } from "@/shared/api/job-queue-console-contract";
 import { AppDialogDescription, AppDialogTitle } from "@/shared/ui/app-dialog";
 import { AppMediaDetailDialog, AppMediaDetailBackdrop, useMediaDetailDialog } from "@/shared/ui/app-media-detail-dialog";
@@ -30,7 +32,7 @@ export function QueueDetail({jobId,entryId,onClose,returnFocus}:{jobId:string|nu
 function CopyId({label,value}:{label:string;value:string}){const t=useTranslations("queueMonitoring"),copy=useClipboardCopy();return <div className="min-w-0"><dt className="text-[11px] text-muted-foreground">{label}</dt><dd className="relative mt-1 flex min-h-12 items-center rounded-md border border-border bg-muted/20 py-3 pl-4 pr-12"><code className="min-w-0 break-all text-xs">{value}</code><AppButton type="button" size="icon-sm" variant="ghost" className="absolute top-1/2 right-2 -translate-y-1/2" aria-label={t("copyId",{label})} onClick={()=>void copy(value)}><Copy className="block size-4 shrink-0"/></AppButton></dd></div>;}
 
 function QueueDetailBody({jobId,initialEntry,onClose}:{jobId:string;initialEntry:string|null;onClose:()=>void}){
-  const t=useTranslations("queueMonitoring"),client=useQueryClient();const query=useQueueConsole<ConsoleJobDetail>(`jobs/${jobId}`);
+  const t=useTranslations("queueMonitoring"), locale=useLocale(), client=useQueryClient();const query=useQueueConsole<ConsoleJobDetail>(`jobs/${jobId}`);
   const [tab,setTab]=useState("general"),[chosenEntry,setChosenEntry]=useState<string|null>(null);
   const refresh=()=>Promise.all([client.invalidateQueries({queryKey:queueConsoleKey}),client.invalidateQueries({queryKey:["monitoring","request-detail"]})]);
   const job=query.data,entry=chosenEntry??initialEntry??job?.currentDeadLetter?.id??job?.latestDeadLetter?.id;
@@ -50,6 +52,7 @@ function QueueDetailBody({jobId,initialEntry,onClose}:{jobId:string;initialEntry
       actions={<AppButton className="col-span-full w-full" variant="surface" disabled={query.isFetching} onClick={()=>void refresh()}>{t("refresh")}</AppButton>}
       tabs={job?["general","attempts","failures","actions"].map(value=>({value,label:t("detailTabs."+value)+(value==="general"?"":` (${value==="failures"?job.counts.deadLetters:job.counts[value as "attempts"|"actions"]})`),content:tab!==value?null:value==="general"?<div className="space-y-4">      {!job.sourceAvailable&&<p role="status" className="text-xs text-warning-foreground">{t("sourceMissing")}</p>}
       <dl className="grid grid-cols-2 gap-4 text-xs"><div><dt className="text-muted-foreground">{t("filters.kind")}</dt><dd className="mt-1">{t("kinds."+job.kind)}</dd></div><div><dt className="text-muted-foreground">{t("filters.origin")}</dt><dd className="mt-1">{t("origins."+job.origin)}</dd></div><div><dt className="text-muted-foreground">{t("filters.model")}</dt><dd className="mt-1 break-all">{job.model??t("noModel")}</dd></div><div><dt className="text-muted-foreground">{t("phase")}</dt><dd className="mt-1">{t.has("phases."+job.phase)?t("phases."+job.phase):t.has("statuses."+job.phase)?t("statuses."+job.phase):t("unknown")}</dd></div></dl>
+      {job.editingTool && <p className="text-sm">{editingToolLabels[job.editingTool.capability][locale === "ko" ? "ko" : "en"]}{job.editingTool.key && <code className="ml-2 text-xs">{job.editingTool.key}</code>}</p>}
       {job.reasons.length>0&&<div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">{job.reasons.map(reason=><p key={reason}>{t("reasons."+reason)}</p>)}</div>}
       <div className="lg:hidden">{flow}</div>
       <details open className="rounded-lg border border-border p-4"><summary className="cursor-pointer rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">{t("detailedInformation")}</summary><div className="mt-4 space-y-4">

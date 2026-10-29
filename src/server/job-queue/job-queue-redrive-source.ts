@@ -1,3 +1,4 @@
+import { isToolOperation } from "@/shared/editing-tools/tool-operation-contract";
 import { randomUUID } from "node:crypto";
 import { Prisma, type QueueJob } from "@prisma/client";
 import { queueScopeDigest } from "./job-queue-registration";
@@ -116,6 +117,7 @@ export async function cloneQueueSourceTx(tx: Prisma.TransactionClient, job: Queu
   if (job.kind === "media_operation") {
     const source = await tx.mediaOperation.findUnique({ where: { id: job.sourceId }, include: { inputs: true } });
     if (!source || source.status !== "failed" || !source.graphNodeId || !source.graphId) fail("QUEUE_REDRIVE_SOURCE_MISSING");
+    if (isToolOperation(source.type)) fail("QUEUE_TOOL_REDRIVE_UNSUPPORTED");
     if (!validateNodeConfig(source.type, source.configVersion, { parameters: source.parameters }).supported) fail("QUEUE_REDRIVE_SNAPSHOT_INVALID");
     assertOwner(job, source.ownerEmail);
     await checkNode(tx, source.ownerEmail, source.graphNodeId, source.type, source.configVersion);

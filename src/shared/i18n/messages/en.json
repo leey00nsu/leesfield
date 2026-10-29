@@ -234,7 +234,8 @@
       "beta": "Beta",
       "version": "Version {version}",
       "unknown": "Unknown",
-      "user": "User"
+      "user": "User",
+      "texts": "Text"
     },
     "brand": {
       "name": "leesfield",
@@ -654,6 +655,7 @@
     }
   },
   "history": {
+    "transcriptEmpty": "No speech was detected.",
     "title": {
       "leading": "Generation",
       "accent": "History"
@@ -700,7 +702,8 @@
       "image": "IMAGE",
       "video": "VIDEO",
       "audio": "AUDIO",
-      "assistant": "AI assistant"
+      "assistant": "AI assistant",
+      "text": "Transcription"
     },
     "origins": {
       "generation": "Generation",
@@ -963,7 +966,8 @@
         "image": "IMAGE",
         "video": "VIDEO",
         "audio": "AUDIO",
-        "llm": "AI ASSISTANT"
+        "llm": "AI ASSISTANT",
+        "text": "TEXT"
       },
       "default": "DEFAULT",
       "inactive": "INACTIVE",
@@ -2394,6 +2398,7 @@
       "unknown": "Unknown origin"
     },
     "statuses": {
+      "cancellation_pending": "Confirming cancellation",
       "suspended": "Suspended",
       "ready": "Waiting",
       "retry_wait": "Waiting for automatic retry",
@@ -2558,6 +2563,7 @@
       "QUEUE_REDRIVE_NODE_ACTIVE": "Another execution is active on the node.",
       "QUEUE_REDRIVE_MODEL_UNAVAILABLE": "The model is unavailable.",
       "QUEUE_REDRIVE_CREDENTIAL_REVOKED": "The required credential or API key is unavailable.",
+      "QUEUE_TOOL_REDRIVE_UNSUPPORTED": "This editing tool does not support operator redrive.",
       "QUEUE_REDRIVE_SNAPSHOT_INVALID": "The stored execution input cannot be validated.",
       "QUEUE_REDRIVE_SNAPSHOT_MISSING": "Replayable execution input is missing.",
       "QUEUE_REDRIVE_INPUT_LIMIT": "Inputs exceed the preview limit.",

@@ -102,6 +102,38 @@ function drag(container: HTMLElement) {
 }
 
 describe("Space edge presentation", () => {
+  it.each([
+    { sourceKind: "input.image", port: "tool_foreground", targetKind: "input.image", targetPort: "reference" },
+    { sourceKind: "input.audio", port: "tool_vocals", targetKind: "input.audio", targetPort: "audio" },
+    { sourceKind: "input.audio", port: "tool_instrumental", targetKind: "input.audio", targetPort: "audio" },
+    { sourceKind: "input.audio", port: "tool_transcript", targetKind: "input.prompt", targetPort: "text" },
+    { sourceKind: "output.single", port: "tool_transcript", targetKind: "input.prompt", targetPort: "text" },
+    { sourceKind: "input.image", port: "editedImage", targetKind: "input.image", targetPort: "reference" },
+  ] as const)("uses result-owned execution activity for $sourceKind → $port", ({ sourceKind, port, targetKind, targetPort }) => {
+    const ids = { source: "source", target: "result", edge: "operation-edge" };
+    const { source: sourceId, target: targetId, edge: edgeId } = ids;
+    const binding = pendingResult({ nodeId: sourceId, executionId: "operation", portId: port });
+    const session = fixture({ ids, sourceKind, port, targetKind, targetPort,
+      targetConfig: { ...(targetKind === "input.prompt" ? { text: "" } : { assetId: null }), resultSource: binding } });
+    session.setRuntime(sourceId, { execution: execution("completed", sourceId) });
+    const { container } = render(scene(session, { id: spaceFlowId(edgeId), source: spaceFlowId(sourceId), target: spaceFlowId(targetId), data: { edgeId } }));
+    const pulse = () => container.querySelector("[stroke-dasharray]");
+    expect(pulse()).toBeInTheDocument();
+    for (const status of ["pending", "processing", "uploading", "completed", "failed", "cancelled"] as const) {
+      act(() => session.setRuntime(targetId, { execution: { ...execution(status, targetId), executionId: "operation", executionKind: "media_operation" } }));
+      expect(Boolean(pulse())).toBe(["pending", "processing", "uploading"].includes(status));
+    }
+    act(() => session.setRuntime(targetId, { execution: { ...execution("processing", targetId), executionId: "operation", executionKind: "media_operation" } }));
+    act(() => { const paused = session.dispatch({ type: "edge.pause", edgeId, hasPause: true }); expect(paused, JSON.stringify(paused)).toMatchObject({ ok: true }); });
+    expect(pulse()).toBeNull();
+    act(() => {
+      expect(session.dispatch({ type: "edge.pause", edgeId, hasPause: false })).toMatchObject({ ok: true });
+      expect(session.dispatch({ type: "node.config.fields", nodeId: targetId, changes: [{ path: ["resultSource", "state"], value: "completed" }] })).toMatchObject({ ok: true });
+    });
+    expect(pulse()).toBeNull();
+    act(() => session.setRuntime(sourceId, { execution: execution("processing", sourceId), submissionPending: true, resultReservationIds: ["another-result"] }));
+    expect(pulse()).toBeNull();
+  });
   it.each(["curved", "angular"] as const)("keeps a horizontal %s connection paintable across endpoint selection and remeasurement", style => {
     const session = fixture(), original = session.getDocument(), durable = vi.fn();
     session.subscribeDurable(durable);

@@ -636,6 +636,7 @@ model MediaOperation {
   expectedOutputCount Int                   @default(1)
   errorCode           String?
   errorMessage        String?
+  outputText          String?
   executionLeaseToken String?
   executionLeaseUntil DateTime?
   executionLeaseVersion Int                 @default(0)
@@ -701,6 +702,25 @@ model MediaOperationInput {
 
   @@unique([operationId, portId, sortOrder])
   @@index([assetId])
+}
+
+model EditingTool {
+  id             String   @id @default(cuid())
+  key            String   @unique
+  label          String
+  capability     String
+  provider       String
+  providerConfig Json
+  inputBinding   String
+  outputBindings Json
+  defaults       Json
+  concurrentLimit Int     @default(1)
+  isActive       Boolean  @default(false)
+  isDefault      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([capability, isActive])
 }
 
 model ModelCatalog {

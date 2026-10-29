@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { observeErrorToasts, latestToastAction, retryToast } from "@/test-utils/toast-recovery";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import type { HTMLAttributes } from "react";
@@ -202,11 +203,13 @@ describe("SpaceRetiredNode", () => {
 
   it("shows a safe media failure and retries only a read query without removing references", async () => {
     mocks.errors.add("saved"); const doc = graph(), view = mount(doc);
-    const alert = await screen.findByRole("alert"); expect(view.container).not.toHaveTextContent("PRIVATE_RESULT_CONFIG_ERROR");
-    expect(screen.getAllByRole("status").some(item => item.textContent?.includes("Assets could not be loaded."))).toBe(true);
+    await latestToastAction(); expect(view.container).not.toHaveTextContent("PRIVATE_RESULT_CONFIG_ERROR");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(view.container.querySelector("[data-space-node-body]")!);
-    mocks.errors.delete("saved"); fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    mocks.errors.delete("saved"); await retryToast();
     expect(await screen.findByTestId("preview")).toHaveAttribute("data-asset", "saved");
     expect(mocks.getAsset).toHaveBeenCalledTimes(2); expect(view.session.getDocument()).toBe(doc); expect(view.durable).not.toHaveBeenCalled();
   });
 });
+
+beforeEach(observeErrorToasts);

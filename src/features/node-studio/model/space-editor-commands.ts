@@ -128,8 +128,8 @@ function applyUserResultSemantics(previous: SpaceEditorDocument, next: SpaceEdit
       delete ordinary.resultSource;
       return { ...node, config: ordinary };
     }
-    if (!spaceEditorValueEqual(old.assetId, config.assetId)) return {
-      ...node, config: { ...config, resultSource: { ...source, executionId: null, state: typeof config.assetId === "string" ? "completed" : "cancelled" } },
+    if (!spaceEditorValueEqual(old.assetId, config.assetId) || node.kind === "input.prompt" && !spaceEditorValueEqual(old.text, config.text)) return {
+      ...node, config: { ...config, resultSource: { ...source, executionId: null, state: typeof config.assetId === "string" || node.kind === "input.prompt" && typeof config.text === "string" ? "completed" : "cancelled" } },
     };
     return node;
   });

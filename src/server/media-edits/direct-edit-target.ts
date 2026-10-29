@@ -1,4 +1,5 @@
 import { mediaAssetIdsForPort } from "@/shared/generation-graph/media-output";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 import { editMediaType, editOutputPort, isDirectEditPort, type DirectEditSnapshot } from "@/shared/media-assets/direct-media-edit";
 
 type Node = { id: string; kind: string; config: unknown; selectedOutputAssetId: string | null;
@@ -13,7 +14,7 @@ export function displayedEditAsset(graph: EditGraph, nodeId: string): string | n
   const incoming = (id: string, port: string) => graph.edges.filter(e => e.targetNodeId === id && e.targetPortId === port && !e.hasPause)
     .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
   const fromEdge = (edge: Edge, seen: Set<string>): string | null => {
-    if (edge.sourcePortId === "capturedFrame" || isDirectEditPort(edge.sourcePortId)) return null;
+    if (edge.sourcePortId === "capturedFrame" || isDirectEditPort(edge.sourcePortId) || isToolOutputPort(edge.sourcePortId)) return null;
     const n = byId.get(edge.sourceNodeId);
     if (!n || seen.has(n.id)) return null;
     if (n.kind.startsWith("input.")) return resolve(n, new Set(seen).add(n.id));

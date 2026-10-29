@@ -1,4 +1,6 @@
 "use client";
+import { usePromptMessagePresentation } from "./app-prompt-message";
+import { AppErrorToast } from "./app-error-toast";
 import { useState } from "react";
 import { Check, ChevronDown, LayoutTemplate, Search } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -21,7 +23,7 @@ export type GenerationPresetPickerProps = {
   appearance?: "modern" | "space";
 };
 export function GenerationPresetPicker(props: GenerationPresetPickerProps) {
-  const t = useTranslations("promptPresets");
+  const t = useTranslations("promptPresets"), presentation = usePromptMessagePresentation();
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const close = () => { setOpen(false); setQuery(""); };
   const items = props.items.filter(p => [promptPresetDisplayName(p, t), p.name, p.description].join(" ").toLowerCase().includes(query.toLowerCase().trim()));
@@ -43,6 +45,7 @@ export function GenerationPresetPicker(props: GenerationPresetPickerProps) {
       </div>
       <div className="min-h-0 overflow-y-auto p-4">
         {props.loading ? <StatePanel title={t("loading")} aria-busy="true" />
+          : props.error && presentation === "toast" ? <AppErrorToast message={t("loadFailed")} onRetry={props.onRetry} retryLabel={t("retry")} />
           : props.error ? <StatePanel title={t("loadFailed")} tone="destructive" action={<AppButton type="button" variant="surface" onClick={props.onRetry}>{t("retry")}</AppButton>} />
           : !items.length ? <StatePanel title={t("empty")} description={t("emptyDescription")} />
           : <div className="space-y-1">{items.map(p => <AppPickerItem key={p.key} selected={props.selected?.key === p.key}

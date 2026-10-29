@@ -80,6 +80,7 @@ export function createSpaceMediaEditController(options: Options) {
       if (operation.status === "completed" && operation.outputAssetId) { update(j, "completed", operation.outputAssetId); options.onComplete?.(operation.outputAssetId); }
       else update(j, operation.status === "cancelled" ? "cancelled" : "failed");
       release(j);
+      if (operation.status === "failed") options.onError?.(new Error(operation.errorCode ?? "MEDIA_OPERATION_FAILED"));
     } else schedule(j);
   };
   const observe = async (j: Job) => {

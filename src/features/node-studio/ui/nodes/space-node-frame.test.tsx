@@ -3,7 +3,33 @@ import { NextIntlClientProvider } from "next-intl";
 import type { HTMLAttributes, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NodeResizerProps } from "@xyflow/react";
+import { StrictMode } from "react";
+import { appToast } from "@/shared/ui/app-toast";
+import { AppPromptMessage, AppPromptMessagePolicy } from "@/shared/ui/app-prompt-message";
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
 import messages from "@/shared/i18n/messages/en.json";
+
+it("reports a node read error once and keeps recovery in the toast only", () => {
+  const notify = vi.spyOn(appToast, "error").mockReturnValue("notice"), retry = vi.fn();
+  const content = <StrictMode><SpaceNodeErrorNotice message="Could not load the result." onRetry={retry} /></StrictMode>;
+  const view = render(<NextIntlClientProvider locale="en" messages={messages}>{content}</NextIntlClientProvider>);
+  expect(notify).toHaveBeenCalledExactlyOnceWith("Could not load the result.", expect.objectContaining({ action: expect.objectContaining({ label: "Retry" }) }));
+  view.rerender(<NextIntlClientProvider locale="en" messages={messages}>{content}</NextIntlClientProvider>);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(view.container).not.toHaveTextContent("Could not load the result.");
+  expect(view.container.querySelector('[role="alert"]')).toBeNull();
+  expect(view.container.querySelector("button")).toBeNull();
+  (notify.mock.calls[0][1]?.action as unknown as { onClick(): void }).onClick();
+  expect(retry).toHaveBeenCalledOnce();
+});
+it("uses toast for nested shared prompt validation in nodes and preserves page form presentation", () => {
+  const notify = vi.spyOn(appToast, "error").mockClear().mockReturnValue("notice");
+  const view = render(<AppPromptMessagePolicy value="toast"><AppPromptMessage>Attachment rejected</AppPromptMessage></AppPromptMessagePolicy>);
+  expect(view.container).toBeEmptyDOMElement();
+  expect(notify).toHaveBeenCalledExactlyOnceWith("Attachment rejected", undefined);
+  view.rerender(<AppPromptMessage>Page validation</AppPromptMessage>);
+  expect(screen.getByRole("alert")).toHaveTextContent("Page validation");
+});
 import type { NodeExecutionDto } from "../../model/node-execution-types";
 import { spaceHandleId } from "../../model/space-editor-ports";
 import type { SpacePortReference } from "../../model/space-editor-types";

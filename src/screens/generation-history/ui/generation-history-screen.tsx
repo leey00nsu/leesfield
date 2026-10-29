@@ -99,7 +99,7 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
           filters={
             <>
               <AppFilterSection label={tListControls("type")}>
-                <AppSortSelect value={type} onValueChange={value=>{setType(value as GenerationHistoryType);setModel("all");}} ariaLabel={tListControls("type")} className="w-full" options={["all","image","video","audio","assistant"].map(value=>({value,label:value==="all"?tCommonLabels("all"):tHistory("types."+value)}))}/>
+                <AppSortSelect value={type} onValueChange={value=>{setType(value as GenerationHistoryType);setModel("all");}} ariaLabel={tListControls("type")} className="w-full" options={["all","image","video","audio","text","assistant"].map(value=>({value,label:value==="all"?tCommonLabels("all"):tHistory("types."+value)}))}/>
               </AppFilterSection>
               <AppFilterSection label={tListControls("status")}><AppFilterGroup>
                 <AppFilterToggle active={statusFilter === "all"} aria-pressed={statusFilter === "all"} onClick={() => setStatusFilter("all")}>{tCommonLabels("all")}</AppFilterToggle>
@@ -271,7 +271,7 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
   );
 }
 
-function HistoryDetailOverlay(props:{item:GenerationHistoryItem;onClose:()=>void;onDeleted:(item:GenerationHistoryItem)=>void|Promise<void>}) {return props.item.type==="assistant"?<AssistantHistoryDetail item={props.item} onClose={props.onClose}/>:<MediaHistoryDetailOverlay {...props}/>;}
+function HistoryDetailOverlay(props:{item:GenerationHistoryItem;onClose:()=>void;onDeleted:(item:GenerationHistoryItem)=>void|Promise<void>}) {return (props.item.type==="assistant"||props.item.type==="text")?<AssistantHistoryDetail item={props.item} onClose={props.onClose}/>:<MediaHistoryDetailOverlay {...props}/>;}
 
 function MediaHistoryDetailOverlay({
   item,

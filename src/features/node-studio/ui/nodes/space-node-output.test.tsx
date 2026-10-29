@@ -1,3 +1,4 @@
+import { observeErrorToasts, retryToast } from "@/test-utils/toast-recovery";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -189,7 +190,9 @@ it.each(["readonly", "deleted", "disposed"])("rejects a stale X once the editor 
     const before = view.session.getDocument(); fireEvent.click(remove); expect(view.session.getDocument()).toBe(before);
   });
 });
-it("retries asset failures without changing selection or starting execution", () => {
-  state.errors.add("image"); mount("image"); fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+it("retries asset failures without changing selection or starting execution", async () => {
+  state.errors.add("image"); mount("image"); await retryToast();
   expect(state.refetch).toHaveBeenCalledOnce();
 });
+
+beforeEach(observeErrorToasts);

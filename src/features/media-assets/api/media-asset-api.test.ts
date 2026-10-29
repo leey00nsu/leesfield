@@ -9,7 +9,7 @@ import {
 } from "./media-asset-api";
 
 describe("media asset API", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   it("encodes cursor list and Graph output routes", async () => {
     const fetchMock = vi.fn()
@@ -82,5 +82,73 @@ describe("media asset API", () => {
         graphIds: ["graph-1"],
       }),
     );
+  });
+});
+
+const uploadFile = () => new File(["png"], "frame.png", { type: "image/png" });
+const uploadJson = (body: unknown, status = 200, headers?: Record<string, string>) => Response.json(body, { status, headers });
+function successfulTransfer() {
+  return [uploadJson({ upload: { id: "accepted", upload: { url: "/binary", method: "PUT" } } }, 201),
+    new Response(null, { status: 200 }), uploadJson({ asset: { id: "durable" } })];
+}
+
+describe("upload admission backpressure", () => {
+  it.each(["6", "Thu, 29 Oct 2026 00:00:06 GMT"])("waits for Retry-After %s and sends binary/confirm only once", async retryAfter => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-29T00:00:00Z"));
+    const responses = [uploadJson({ message: "RATE_LIMITED" }, 429, { "Retry-After": retryAfter }), ...successfulTransfer()];
+    const fetcher = vi.fn(async () => responses.shift()!); vi.stubGlobal("fetch", fetcher);
+    const result = uploadMediaAsset(uploadFile(), "image");
+    await vi.advanceTimersByTimeAsync(5999); expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); await expect(result).resolves.toMatchObject({ id: "durable" });
+    expect(fetcher.mock.calls).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("cancels a waiting admission without sending another request", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => uploadJson({ message: "RATE_LIMITED" }, 429, { "Retry-After": "6" }));
+    vi.stubGlobal("fetch", fetcher); const abort = new AbortController();
+    const result = uploadMediaAsset(uploadFile(), "image", undefined, abort.signal).catch(error => error);
+    await vi.advanceTimersByTimeAsync(0); abort.abort();
+    expect(await result).toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(60_000); expect(fetcher).toHaveBeenCalledTimes(1); expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each([undefined, "garbage", "999999999999999999999", "61"])("preserves a non-retryable Retry-After %s", async retryAfter => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => uploadJson({ message: "RATE_LIMITED" }, 429, retryAfter ? { "Retry-After": retryAfter } : undefined));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(uploadMediaAsset(uploadFile(), "image")).rejects.toMatchObject({ status: 429, code: "RATE_LIMITED" });
+    expect(fetcher).toHaveBeenCalledTimes(1); expect(vi.getTimerCount()).toBe(0);
+  });
+  it("bounds repeated rate limits by retry count and retains the final error", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => uploadJson({ message: "RATE_LIMITED" }, 429, { "Retry-After": "0" }));
+    vi.stubGlobal("fetch", fetcher);
+    const result = uploadMediaAsset(uploadFile(), "image").catch(error => error);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await result).toMatchObject({ status: 429, code: "RATE_LIMITED" });
+    expect(fetcher).toHaveBeenCalledTimes(6); expect(vi.getTimerCount()).toBe(0);
+  });
+  it("bounds cumulative Retry-After waiting", async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => uploadJson({ message: "RATE_LIMITED" }, 429, { "Retry-After": "40" }));
+    vi.stubGlobal("fetch", fetcher);
+    const result = uploadMediaAsset(uploadFile(), "image").catch(error => error);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(await result).toMatchObject({ status: 429 }); expect(fetcher).toHaveBeenCalledTimes(2); expect(vi.getTimerCount()).toBe(0);
+  });
+  it.each([401, 403, 500])("does not replay an admission with status %i", async status => {
+    const fetcher = vi.fn(async () => uploadJson({ message: "FAILED" }, status, { "Retry-After": "1" }));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(uploadMediaAsset(uploadFile(), "image")).rejects.toMatchObject({ status }); expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each(["binary", "confirm"])("does not replay an accepted session after %s rate limiting", async stage => {
+    const responses = successfulTransfer(); responses[stage === "binary" ? 1 : 2] = uploadJson({ message: "RATE_LIMITED" }, 429, { "Retry-After": "1" });
+    const fetcher = vi.fn(async () => responses.shift()!); vi.stubGlobal("fetch", fetcher);
+    await expect(uploadMediaAsset(uploadFile(), "image")).rejects.toMatchObject({ status: 429 });
+    expect(fetcher).toHaveBeenCalledTimes(stage === "binary" ? 2 : 3);
+  });
+  it("does not replay a network failure with uncertain admission", async () => {
+    const fetcher = vi.fn().mockRejectedValue(new TypeError("Network error")); vi.stubGlobal("fetch", fetcher);
+    await expect(uploadMediaAsset(uploadFile(), "image")).rejects.toThrow("Network error"); expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

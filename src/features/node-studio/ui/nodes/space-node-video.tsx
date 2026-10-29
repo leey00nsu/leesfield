@@ -1,11 +1,12 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { useMediaAsset } from "@/features/media-assets/hook/use-media-assets";
 import type { CanonicalJsonValue } from "@/shared/generation-graph/canonical-graph";
 import { useCanvasTranslation } from "@/shared/i18n/use-canvas-translation";
-import { AppButton } from "@/shared/ui/app-button";
 import { useNodeExecutions } from "../../hook/use-node-executions";
 import { useNodeAuthoring } from "../../model/node-authoring-context";
 import type { NodeExecutionDto } from "../../model/node-execution-types";
@@ -15,6 +16,7 @@ import { useSpaceEditor, useSpaceResolvedInput, useSpaceSelector } from "../spac
 import { SpaceMediaPreview } from "./space-media-preview";
 import { SpaceMediaClearButton } from "./space-media-clear-button";
 import { SpaceNodeFrame } from "./space-node-frame";
+import { SpaceNodePending } from "./space-node-pending";
 import { VideoFrameEditor, type VideoFrameCapture } from "./video-frame-editor";
 import styles from "./space-node-video.module.css";
 
@@ -128,15 +130,12 @@ export function SpaceVideoNode({ nodeId }: { nodeId: string }) {
             onOpen={(asset, trigger, onClosed) => scope.view.getState().services.openMediaDetail?.(nodeId, asset, trigger, onClosed)} />
           : <span className={styles.empty}>{tc(kind === "edit.video.stitch" ? "No result yet" : "Connect a video")}</span>}
       </div>}
-      {sourceQuery.isError && <div className={styles.feedback} role="alert"><span>{t("mediaNodes.loadError")}</span>
-        <AppButton type="button" variant="ghost" size="sm" onClick={() => { void sourceQuery.refetch(); }}>{t("actions.retry")}</AppButton></div>}
-      {resultQuery.isError && <div className={styles.feedback} role="alert"><span>{t("mediaNodes.loadError")}</span>
-        <AppButton type="button" variant="ghost" size="sm" onClick={() => { void resultQuery.refetch(); }}>{t("actions.retry")}</AppButton></div>}
-      {history.isError && <div className={styles.feedback} role="alert"><span>{t("execution.loadError")}</span>
-        <AppButton type="button" variant="ghost" size="sm" onClick={() => { void history.refetch(); }}>{t("actions.retry")}</AppButton></div>}
-      {execution?.status === "failed" && <div className={styles.feedback} role="alert">
-        <span>{t("execution.status.failed")}{execution.errorCode ? ` · ${execution.errorCode}` : ""}</span>
-      </div>}
+      {(runtime?.submissionPending || execution && activeStatuses.has(execution.status)) && <SpaceNodePending editor
+        state={{ active: true, execution }} disabled={!writable} onCancel={() => scope.view.getState().services.cancelNode?.(nodeId)} />}
+      {sourceQuery.isError && <SpaceNodeErrorNotice message={t("mediaNodes.loadError")} onRetry={() => sourceQuery.refetch()} />}
+      {resultQuery.isError && <SpaceNodeErrorNotice message={t("mediaNodes.loadError")} onRetry={() => resultQuery.refetch()} />}
+      {history.isError && <SpaceNodeErrorNotice message={t("execution.loadError")} onRetry={() => history.refetch()} />}
+
     </div>
   </SpaceNodeFrame>;
 }

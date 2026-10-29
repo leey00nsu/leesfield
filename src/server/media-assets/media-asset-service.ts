@@ -226,6 +226,7 @@ function toOperationDto(operation: MediaOperationRecord): MediaOperationDto {
     errorCode: operation.errorCode,
     outputAssetIds: operation.outputs?.map((output) => output.id) ?? [],
     outputBindings: operation.outputBindings ?? [],
+    outputText: operation.outputText ?? null,
     inputs: operation.inputs.map((input) => ({
       assetId: input.assetId,
       portId: input.portId,

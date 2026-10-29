@@ -10,13 +10,17 @@ export async function getOwnedHistoryRecord(ownerEmail: string, historyId: strin
   const { type, origin } = selector;
   const where = { requestId: historyId, ownerEmail };
   if (origin === "edit") {
-    const record = await prisma.mediaOperation.findFirst({
+    const raw = await prisma.mediaOperation.findFirst({
       where: { id: historyId, ownerEmail, outputs: { some: { type } } },
       include: {
+        outputBindings: { select: { portId: true, assetId: true } },
         outputs: { where: { type }, orderBy: { createdAt: "asc" } },
         inputs: { where: { asset: { ownerEmail } }, include: { asset: true }, orderBy: { sortOrder: "asc" } },
       },
     });
+    const masks = new Set(raw?.outputBindings?.filter(binding => binding.portId === "tool_mask").map(binding => binding.assetId));
+    // Keep auxiliary assets for deletion while choosing a visible foreground for the representative preview.
+    const record = raw ? { ...raw, outputs: [...raw.outputs].sort((a, b) => Number(masks.has(a.id)) - Number(masks.has(b.id))) } : null;
     return { record, type, origin, ownerEmail, url: record?.outputs.filter(output => output.status === "completed").map(output => output.storageUrl ?? output.legacyUrl).find(Boolean) ?? null };
   }
   if (type === "image") {

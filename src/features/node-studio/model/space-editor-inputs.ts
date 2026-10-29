@@ -3,6 +3,7 @@ import type { AssistantResults } from "@/shared/generation-graph/assistant-outpu
 import { mediaAssetIdsForPort, type MediaOutputBinding } from "@/shared/generation-graph/media-output";
 import { findPortDefinition, videoCaptureOutputPortId, type GeneratedResultGalleryItem } from "@/shared/generation-graph/node-registry";
 import { isDirectEditPort } from "@/shared/media-assets/direct-media-edit";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 import { resolveGraphText } from "@/shared/generation-graph/prompt-constructor";
 import { orderedFileSources, parseFileInputPort } from "@/shared/model-catalog/file-input-ports";
 
@@ -142,7 +143,7 @@ export class SpaceInputResolver {
     const cached = this.promptCache.get(nodeId);
     if (cached) return cached;
     // Preserve the existing UI forwarding filter; resolveGraphText owns relay/Constructor pause semantics.
-    const edge = this.incomingEdges(nodeId).find(candidate => !candidate.hasPause && ["text", "prompt"].includes(candidate.targetPortId));
+    const edge = this.incomingEdges(nodeId).find(candidate => !candidate.hasPause && !isToolOutputPort(candidate.sourcePortId) && ["text", "prompt"].includes(candidate.targetPortId));
     let result: SpacePromptInput;
     if (!edge) result = { connected: false, text: null };
     else {
@@ -154,7 +155,7 @@ export class SpaceInputResolver {
   }
 
   sourceAssetIds(nodeId: string, sourcePortId: string, visited = new Set<string>()): string[] {
-    if (sourcePortId === videoCaptureOutputPortId || isDirectEditPort(sourcePortId)) return [];
+    if (sourcePortId === videoCaptureOutputPortId || isDirectEditPort(sourcePortId) || isToolOutputPort(sourcePortId)) return [];
     const source = this.nodes.get(nodeId);
     if (!source) return [];
     const config = record(source.config);

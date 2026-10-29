@@ -2,6 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { audioOutputMetadata, audioOutputResult } from "./audio-output-metadata";
 import { generationOutputDuration } from "@/server/history/generation-output-availability";
+import { readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 
 function wav(durationMs: number) {
   const rate = 16_000;
@@ -23,6 +26,24 @@ function wav(durationMs: number) {
 }
 
 describe("audio output duration", () => {
+  it("measures valid stereo Info/joint-stereo MP3 without changing it or trusting a response hint", async () => {
+    // Generated one-second 440Hz stereo tone; no user media is part of the fixture.
+    const buffer = await readFile(new URL("../../test-utils/fixtures/audio/mp3-stereo-info-joint-stereo.mp3", import.meta.url));
+    const before = Buffer.from(buffer), input = new Input({ source: new BufferSource(buffer), formats: ALL_FORMATS });
+    try { await expect(input.computeDuration()).rejects.toThrow("unsupported or unrecognizable format"); }
+    finally { input.dispose(); }
+    const tempBefore = (await readdir(tmpdir())).filter(name => name.startsWith("leesfield-audio-probe-")).sort();
+    const [duration] = await audioOutputMetadata([`data:audio/mpeg;base64,${buffer.toString("base64")}`], { duration_sec: 99 });
+    expect(duration).toBe(1);
+    expect(buffer).toEqual(before);
+    expect((await readdir(tmpdir())).filter(name => name.startsWith("leesfield-audio-probe-")).sort()).toEqual(tempBefore);
+  });
+  it("keeps a corrupt MP3 unknown and cleans up a failed native probe", async () => {
+    const bad = Buffer.concat([Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00", "binary"), Buffer.alloc(500)]);
+    const tempBefore = (await readdir(tmpdir())).filter(name => name.startsWith("leesfield-audio-probe-")).sort();
+    expect(await audioOutputMetadata([`data:audio/mpeg;base64,${bad.toString("base64")}`])).toEqual([undefined]);
+    expect((await readdir(tmpdir())).filter(name => name.startsWith("leesfield-audio-probe-")).sort()).toEqual(tempBefore);
+  });
   it("measures each file instead of sharing a response hint", async () => {
     const urls = [wav(17_972), wav(2_500)];
     const durations = await audioOutputMetadata(urls, { duration_sec: 1 });

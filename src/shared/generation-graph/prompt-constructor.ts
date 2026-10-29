@@ -1,4 +1,5 @@
 import { assistantTextForPort, type AssistantResults } from "./assistant-output";
+import { isToolOutputPort } from "../editing-tools/tool-operation-contract";
 
 export type PromptVariable = { name: string; value: string; nodeId: string };
 export type PromptSource = { id: string; kind: string; text: string; variableName?: string };
@@ -46,7 +47,7 @@ export function resolveGraphText(graph: TextGraph, nodeId: string, visited = new
   const config = configOf(node.config);
   if (node.kind === "generate.assistant") return assistantTextForPort(assistantResults[nodeId], sourcePortId) ?? "";
   const next = new Set(visited).add(nodeId);
-  const incoming = graph.edges.filter((edge) => edge.targetNodeId === nodeId && edge.targetPortId === "text" && (node.kind === "input.prompt" || !edge.hasPause))
+  const incoming = graph.edges.filter((edge) => edge.targetNodeId === nodeId && edge.targetPortId === "text" && !isToolOutputPort(edge.sourcePortId ?? "") && (node.kind === "input.prompt" || !edge.hasPause))
     .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   if (node.kind === "input.prompt") return incoming.length
     ? resolveGraphText(graph, incoming[0].sourceNodeId, next, assistantResults, incoming[0].sourcePortId) : typeof config.text === "string" ? config.text : "";

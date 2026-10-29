@@ -15,7 +15,7 @@ import type { SpaceEditorDocument } from "@/features/node-studio/model/space-edi
 import type { NodeExecutionDto } from "@/features/node-studio/model/node-execution-types";
 import { nodeExecutionKeys } from "@/features/node-studio/hook/use-node-executions";
 import { SpaceEditor } from "@/features/node-studio/ui/space-editor";
-import type { SpaceEditorCatalog } from "@/features/node-studio/ui/space-editor-provider";
+import type { SpaceEditorCatalog, SpaceEditorServices } from "@/features/node-studio/ui/space-editor-provider";
 import { NativeStoryProviders, storyMediaAsset } from "@/features/node-studio/ui/native-story-fixtures";
 import { SpaceWorkspaceHeader, SpaceCommentsNavigationIcon } from "@/features/node-studio/ui/space-workspace-header";
 import { SpaceCommentsContext, useSpaceCommentsSession } from "@/features/node-studio/hook/use-space-comments";
@@ -38,7 +38,7 @@ export function intl(children: ReactNode, locale: "en" | "ko" = "en") {
 }
 
 export async function mountSpace(options: { nodes: CanonicalNode[]; edges?: SpaceEditorDocument["edges"]; inline?: boolean;
-  catalog?: SpaceEditorCatalog; locale?: "en" | "ko"; selected?: string; header?: boolean; executions?: Record<string, NodeExecutionDto[]> } ) {
+  catalog?: SpaceEditorCatalog; locale?: "en" | "ko"; selected?: string; header?: boolean; executions?: Record<string, NodeExecutionDto[]>; services?: SpaceEditorServices } ) {
   const id = "component-space", client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } });
   clients.add(client);
   const secondImage = document.createElement("canvas"); secondImage.width = 32; secondImage.height = 24;
@@ -65,14 +65,14 @@ export async function mountSpace(options: { nodes: CanonicalNode[]; edges?: Spac
   const executions = options.executions ?? {};
   for (const [nodeId, values] of Object.entries(executions)) if (values[0]) session.patchRuntime(nodeId, { execution: values[0] });
   render(intl(<NativeStoryProviders client={client} graphId={id} inlineParametersEnabled={options.inline}>
-    <div style={{ width: "100vw", height: "100vh" }}><BrowserEditor session={session} catalog={options.catalog ?? browserCatalog} header={options.header} />
+    <div style={{ width: "100vw", height: "100vh" }}><BrowserEditor session={session} catalog={options.catalog ?? browserCatalog} header={options.header} services={options.services} />
       <AppToaster /></div></NativeStoryProviders>, options.locale));
   await page.getByRole("button", { name: /^(Fit View|화면에 맞추기|전체 보기)$/ }).click();
   if (options.selected) { const header = page.elementLocator(document.querySelector(`[data-space-node-id="${options.selected}"] [data-space-node-header]`)!); await header.hover(); await header.click({ position: { x: 1, y: 1 } }); }
   return { session, client, assets, select: (nodeId: string) => act(() => session.select([nodeId])) };
 }
 
-function BrowserEditor({ session, catalog, header }: { session: ReturnType<typeof createSpaceEditorSession>; catalog: SpaceEditorCatalog; header?: boolean }) {
+function BrowserEditor({ session, catalog, header, services }: { session: ReturnType<typeof createSpaceEditorSession>; catalog: SpaceEditorCatalog; header?: boolean; services?: SpaceEditorServices }) {
   const preferences = useSpacePreferences();
   const [settings, setSettings] = useState(defaultSpaceCanvasSettings);
   const comments = useSpaceCommentsSession("component", session.getDocument().nodes.map(item => ({
@@ -84,6 +84,6 @@ function BrowserEditor({ session, catalog, header }: { session: ReturnType<typeo
       canvasSettings={settings} onCanvasSettingsChange={setSettings}
       inlineParametersEnabled={preferences?.inlineParametersEnabled} onSaveSettings={async changes => { if (changes.inlineParametersEnabled !== undefined) await preferences?.setInlineParametersEnabled(changes.inlineParametersEnabled); }}
       commentsNavigation={<SpaceCommentsNavigationIcon count={comments.count} unreadCount={comments.unreadCount} onNavigate={comments.navigateFirst} />} />}
-    <SpaceEditor session={session} catalog={catalog} settings={settings} services={{ runNode: () => { throw new Error("Unexpected component execution"); } }} />
+    <SpaceEditor session={session} catalog={catalog} settings={settings} services={{ runNode: () => { throw new Error("Unexpected component execution"); }, ...services }} />
   </SpaceCommentsContext.Provider>;
 }

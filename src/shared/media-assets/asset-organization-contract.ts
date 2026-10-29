@@ -76,7 +76,7 @@ export type CreateAssetFolderInput = z.infer<typeof createAssetFolderSchema>;
 export type UpdateAssetFolderInput = z.infer<typeof updateAssetFolderSchema>;
 
 export const historyVisibilitySchema = z.object({
-  type: mediaTypeSchema,
+  type: z.union([mediaTypeSchema, z.literal("text")]),
   origin: z.enum(["generation", "edit"]).default("generation"),
   hidden: z.boolean(),
-}).strict();
+}).strict().refine(value => value.type !== "text" || value.origin === "edit", { message: "HISTORY_TEXT_ORIGIN_INVALID" });

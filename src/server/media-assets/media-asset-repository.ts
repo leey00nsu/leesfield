@@ -109,6 +109,7 @@ const operationSelect = {
   status: true,
   progress: true,
   expectedOutputCount: true,
+  outputText: true,
   errorCode: true,
   errorMessage: true,
   createdAt: true,
@@ -183,7 +184,7 @@ async function getOperation(ownerEmail: string, operationId: string) {
 
 async function listNodeOperations(ownerEmail: string, graphId: string, graphNodeId: string, take = 20) {
   return prisma.mediaOperation.findMany({
-    where: { ownerEmail, graphId, graphNodeId },
+    where: { ownerEmail, graphId, OR: [{ graphNodeId }, { type: { startsWith: "tool." }, parameters: { path: ["results"], array_contains: [{ nodeId: graphNodeId }] } }] },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take,
     select: operationSelect,

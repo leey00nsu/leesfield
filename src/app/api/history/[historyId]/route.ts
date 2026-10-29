@@ -1,3 +1,4 @@
+import { getToolTextHistory } from "@/server/history/editing-tool-history";
 import { getAssistantHistoryItem } from "@/server/history/assistant-history";
 import { getHistoryRecordItem } from "@/server/history/handlers/get-history";
 import { getOwnedHistoryRecord, deleteOwnedHistoryRecord } from "@/server/history/history-record";
@@ -27,6 +28,12 @@ async function ownedRecord(request: Request, context: Context) {
 }
 async function getObservedHandler(request: Request, context: Context) {
   const search=new URL(request.url).searchParams;
+  if (search.get("type") === "text") {
+    const session = await getSession(); if (!session.isLoggedIn || !session.adminEmail) return new Response(null, { status: 401 });
+    if (search.get("origin") !== "edit" || !["item", "detail"].includes(search.get("view") ?? "")) return new Response(null, { status: 400 });
+    const item = await getToolTextHistory(session.adminEmail, (await context.params).historyId);
+    return item ? jsonWithNoStore({ item }) : new Response(null, { status: 404 });
+  }
   if(search.get("type")==="assistant") {
     const session=await getSession();if(!session.isLoggedIn||!session.adminEmail)return new Response(null,{status:401});
     if(!["item","detail"].includes(search.get("view")??""))return new Response(null,{status:400});

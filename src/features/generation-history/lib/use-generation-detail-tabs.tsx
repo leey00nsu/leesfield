@@ -1,4 +1,6 @@
 "use client";
+import { editingCapabilitySchema, editingToolLabels } from "@/shared/editing-tools/tool-contract";
+
 
 import { AppPreviewImage } from "@/shared/ui/app-preview-image";
 import { AppAudioPlayer, type AppAudioPlayerProps } from "@/shared/ui/app-audio-player";
@@ -76,23 +78,25 @@ function hydrateHistoryItem(
 export function useGenerationDetailTabs(record: GenerationHistoryItem | null, output?: MediaAssetDto) {
   const emptyLabel = useTranslations("assets")("noGenerationInfo");
   const item: GenerationHistoryItem = record ?? {id:"",type:"image",status:"completed",prompt:"",model:null,createdAt:new Date(0).toISOString(),resultUrl:null,thumbnailUrl:null,errorMessage:null};
+  const isText = item.type === "assistant" || item.type === "text";
+  const detailMediaType = item.type === "image" || item.type === "audio" || item.type === "video" ? item.type : "image";
   const locale = useLocale();
   const tHistory = useTranslations("history");
   const tActions = useTranslations("history.detailActions");
   const tCinema = useTranslations("cinema");
   const tPresets = useTranslations("promptPresets");
   const tNodeKinds = useTranslations("nodeStudio.nodeKinds");
-  const cinemaHistory = useCinemaHistory(item.id, item.type==="assistant"?"image":item.type, Boolean(record) && item.type!=="assistant" && item.origin !== "edit");
+  const cinemaHistory = useCinemaHistory(item.id, detailMediaType, Boolean(record) && !isText && item.origin !== "edit");
   const copy = useClipboardCopy();
   const tStatuses = useTranslations("history.statuses");
   const tTypes = useTranslations("history.types");
   const detailQuery = useGenerationHistoryDetail(
-    item.type==="assistant"?"image":item.type,
+    detailMediaType,
     item.id,
-    Boolean(record)&&item.type!=="assistant",
+    Boolean(record)&&!isText,
     item.origin ?? "generation",
   );
-  const detail = item.type === "assistant" ? null : detailQuery.data ?? null;
+  const detail = isText ? null : detailQuery.data ?? null;
   const hydrated = hydrateHistoryItem(item, detail);
   const hydratedItem = output ? { ...hydrated, assetId: output.id, resultUrl: output.url, thumbnailUrl: output.url, imageVariants: output.imageVariants } : hydrated;
   const previewUrl = hydratedItem.resultUrl ?? hydratedItem.thumbnailUrl;
@@ -137,7 +141,8 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
   const warningMessage = detail?.warningMessage ?? null;
   const operation = hydratedItem.operation ?? detail?.operation;
   const operationKey = operation?.type.split(".").map((part, index) => index ? part[0].toUpperCase() + part.slice(1) : part).join("");
-  const operationName = operationKey ? (tNodeKinds.has(operationKey) ? tNodeKinds(operationKey) : operation?.type) : null;
+  const capability = operation?.type.startsWith("tool.") ? editingCapabilitySchema.safeParse(operation.type.slice(5)) : null;
+  const operationName = capability?.success ? editingToolLabels[capability.data][locale === "ko" ? "ko" : "en"] : operationKey ? (tNodeKinds.has(operationKey) ? tNodeKinds(operationKey) : operation?.type) : null;
 
   const settingsRows = [
     ...(operationName ? [{ label: tHistory("detail.operation"), value: operationName }] : []),
@@ -151,16 +156,16 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
       value: tHistory(`origins.${hydratedItem.origin ?? "generation"}`),
     },
     { label: tHistory("detail.status"), value: tStatuses(hydratedItem.status) },
-    ...(item.type === "assistant" ? [{ label: tHistory("assistant.outputMode"), value: item.assistantSettings?.outputMode
+    ...(isText ? [{ label: tHistory("assistant.outputMode"), value: item.assistantSettings?.outputMode
       ? tHistory("assistant.outputModes." + item.assistantSettings.outputMode) : "—" }] : []),
   ];
   const metadataRows = [
-    ...(item.type !== "assistant" ? [{ label: tHistory("detail.playbackDuration"), value: output?.durationMs != null ? `${output.durationMs / 1000} s` : detail?.assets[0]?.durationSec != null ? `${detail.assets[0].durationSec} s` : "-" }] : []),
+    ...(!isText ? [{ label: tHistory("detail.playbackDuration"), value: output?.durationMs != null ? `${output.durationMs / 1000} s` : detail?.assets[0]?.durationSec != null ? `${detail.assets[0].durationSec} s` : "-" }] : []),
     { label: tHistory("detail.requestId"), value: hydratedItem.id },
     { label: tHistory("detail.requestedAt"), value: formattedRequestedAt },
     { label: tHistory("detail.finishedAt"), value: finishedAtLabel },
     { label: tHistory("detail.duration"), value: formattedDuration },
-    ...(item.type !== "assistant" ? [{
+    ...(!isText ? [{
       label: tHistory("detail.assetId"),
       value: formatFallback(hydratedItem.assetId),
     }] : []),
@@ -258,7 +263,7 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
 
   const appliedPreset = cinemaHistory.data?.promptPreset;
   const presetName = appliedPreset ? promptPresetDisplayName(appliedPreset, tPresets) : "";
-  const promptTab = item.type === "assistant" ? <div className="grid gap-5">
+  const promptTab = isText ? <div className="grid gap-5">
     {[{label:tHistory("detail.fullPrompt"),text:item.prompt},{label:tHistory("assistant.inputText"),text:item.inputText}].map(({label,text})=><AppDetailSection key={label} className="space-y-3 p-4">
       <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{label}</h3><AppButton type="button" size="icon-sm" variant="ghost" aria-label={tActions("copy")+" · "+label} disabled={!text} onClick={()=>text&&void copy(text)}><Copy className="size-4"/></AppButton></div>
       <AppExpandableText textValue={text??""} collapsedLines={4} showMoreLabel={tHistory("detail.showMore")} showLessLabel={tHistory("detail.showLess")} bodyClassName="whitespace-pre-wrap break-words text-sm leading-6">{text||"—"}</AppExpandableText>
@@ -308,8 +313,8 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
   const settingsTab = (
     <AppDetailSection className="p-4">
       {renderRows(settingsRows)}
-      {item.type !== "assistant" && cinemaHistory.data?.cinema && <CinemaHistoryDetails snapshot={cinemaHistory.data.cinema} />}
-      {item.type !== "assistant" && <HistoryRequestSettings parameters={detail?.requestParameters} loading={detailQuery.isLoading} error={detailQuery.isError} />}
+      {!isText && cinemaHistory.data?.cinema && <CinemaHistoryDetails snapshot={cinemaHistory.data.cinema} />}
+      {!isText && <HistoryRequestSettings parameters={detail?.requestParameters} loading={detailQuery.isLoading} error={detailQuery.isError} />}
     </AppDetailSection>
   );
 
@@ -333,7 +338,7 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
       {source.sources?.length ? <div className="mt-2 border-l border-white/10 pl-3">{renderPromptSources(source.sources)}</div> : null}
     </li>)}
   </ul>;
-  const historyTab = item.type === "assistant" ? <div className="grid gap-3">{provenance}</div> : (
+  const historyTab = isText ? <div className="grid gap-3">{provenance}</div> : (
     <div className="grid gap-3">
       {provenance}
       {detail?.promptProvenance?.sources.length ? <AppDetailSection className="p-4">

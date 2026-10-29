@@ -13,6 +13,10 @@ import { validateNodeConfig } from "@/shared/generation-graph/node-registry";
 import { directEditSnapshotSchema, isDirectEditType } from "@/shared/media-assets/direct-media-edit";
 import { processDirectMediaEdit } from "@/server/media-operations/direct-media-edit-processor";
 import { completeDirectEdit, settleDirectEditFailure } from "@/server/media-edits/direct-edit-service";
+import { isToolOperation, toolOperationSnapshotSchema } from "@/shared/editing-tools/tool-operation-contract";
+import { processToolOperation } from "@/server/editing-tools/tool-operation-processor";
+import { completeToolOperation, settleToolFailure, type ToolStoredResult } from "@/server/editing-tools/tool-operation-service";
+import { EditingToolError } from "@/server/editing-tools/provider-registry";
 import { QueueContractError, type QueueFailure } from "../contracts";
 import type { QueueHandler } from "../job-queue-handler";
 
@@ -33,13 +37,16 @@ export const mediaOperationQueueHandler: QueueHandler = {
     const source = await prisma.mediaOperation.findUniqueOrThrow({ where: { id: job.executionId } });
     const operation = { ...source, ...await mediaAssetRepository.getOperation(source.ownerEmail, source.id) };
     const direct = isDirectEditType(operation.type);
-    if (direct ? !directEditSnapshotSchema.safeParse(operation.parameters).success || operation.configVersion !== 1 :
+    const tool = isToolOperation(operation.type);
+    const toolSnapshot=tool?toolOperationSnapshotSchema.safeParse(operation.parameters):null;
+    if (tool ? !toolSnapshot?.success || "tool."+toolSnapshot.data.capability!==operation.type || operation.configVersion !== 1 : direct ? !directEditSnapshotSchema.safeParse(operation.parameters).success || operation.configVersion !== 1 :
       !operation.graphNode || operation.graphNode.kind !== operation.type ||
       operation.graphNode.configVersion !== operation.configVersion ||
       !validateNodeConfig(operation.type, operation.configVersion, { parameters: operation.parameters }).supported) {
       throw new MediaQueueFailure({ code: "MEDIA_OPERATION_TARGET_INVALID", phase: "input.validate", disposition: "terminal", executionStopped: true });
     }
     await context.assertOwned();
+    if (tool) return processToolOperation(source, context);
     let artifacts: GeneratedMediaArtifact[];
     let processorStopped = false;
     try {
@@ -89,6 +96,7 @@ export const mediaOperationQueueHandler: QueueHandler = {
   },
   async settleTx(tx, job, lease, value) {
     const row = await tx.mediaOperation.findUniqueOrThrow({ where: { id: job.executionId } });
+    if (isToolOperation(row.type)) return completeToolOperation(tx, row.id, value as ToolStoredResult[], lease);
     if (isDirectEditType(row.type)) return completeDirectEdit(tx, row.id, value as GeneratedMediaArtifact[], lease);
     await mediaAssetRepository.completeServerOperation(row.ownerEmail, row.id, value as GeneratedMediaArtifact[], new Date(), lease, tx);
     return "succeeded";
@@ -101,8 +109,10 @@ export const mediaOperationQueueHandler: QueueHandler = {
     });
     await releaseStorageCleanupsForRequest(tx, job.executionId);
     await settleDirectEditFailure(tx, job.executionId, job.cancelRequestedAt ? "cancelled" : "failed");
+    await settleToolFailure(tx, job.executionId, job.cancelRequestedAt ? "cancelled" : "failed");
   },
   classifyFailure(error) {
+    if (error instanceof EditingToolError) return { code: error.code, phase: "tool.execute", disposition: error.stopped ? "terminal" : "reconciliation", executionStopped: error.stopped };
     return error instanceof MediaQueueFailure ? error.failure :
       { code: "PROCESSOR_FAILED", phase: "execute", disposition: "reconciliation", executionStopped: false };
   },

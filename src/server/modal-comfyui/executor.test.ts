@@ -5,6 +5,9 @@ import { ModalApiError, type ModalClient } from "./client";
 import type { ModalJobRepository, ModalJobRecord, ModalSubmission } from "./job-repository";
 import { buildModalModelDraft } from "./importer";
 import workflows from "./fixtures/workflows.json";
+import toolWorkflows from "@/server/editing-tools/fixtures/modal-workflows.json";
+import { buildModalToolDraft } from "@/server/editing-tools/modal-provider";
+import { executeModalJob } from "./executor";
 
 function repository() {
  let row:ModalJobRecord|null=null;
@@ -31,6 +34,64 @@ function client(status="completed",media="images") {
  } satisfies ModalClient;
 }
 const config=(id="krea2-t2i")=>buildModalModelDraft(workflows.find(w=>w.id===id)).providerConfig;
+describe("Modal named tool execution",()=>{
+ it("keeps names and identities when instrumental precedes vocals",async()=>{
+  const c=client(),normal=c.json.getMockImplementation()!;
+  c.json.mockImplementation(async(path,init)=>path.endsWith("/assets")?{job_id:"job",assets:[
+   {output_key:"audio",media_type:"audio",output_name:"instrumental",asset_id:"inst",node_id:"4"},
+   {output_key:"audio",media_type:"audio",output_name:"vocals",asset_id:"voc",node_id:"3"},
+  ],pagination:{has_more:false}}:normal(path,init));
+  const result=await executeModalJob(buildModalToolDraft(toolWorkflows[1]).providerConfig,{dynamicParams:{audio:"https://media.example/input.wav"}},"audio-tool",repository(),{client:c});
+  expect(result.outputs.map(o=>({name:o.outputName,node:o.nodeId,media:o.mediaType}))).toEqual([
+   {name:"instrumental",node:"4",media:"audio"},{name:"vocals",node:"3",media:"audio"},
+  ]);
+  expect(c.download).toHaveBeenNthCalledWith(1,"job","inst","audio",expect.any(Number));
+  expect(c.download).toHaveBeenNthCalledWith(2,"job","voc","audio",expect.any(Number));
+ });
+ it("accepts an empty text file while rejecting a missing or duplicated transcript before downloading",async()=>{
+  const c=client(),normal=c.json.getMockImplementation()!;
+  let names=["transcript"];
+  c.json.mockImplementation(async(path,init)=>path.endsWith("/assets")?{job_id:"job",assets:names.map(output_name=>({output_key:"files",media_type:"text",output_name,asset_id:"text"})),pagination:{has_more:false}}:normal(path,init));
+  c.download.mockResolvedValue({buffer:Buffer.alloc(0),bytes:0,contentType:"text/plain"});
+  const conf=buildModalToolDraft(toolWorkflows[2]).providerConfig;
+  const run=()=>executeModalJob(conf,{dynamicParams:{audio:"https://media.example/input.wav"}},"text-tool",repository(),{client:c});
+  expect((await run()).outputs[0]).toMatchObject({outputName:"transcript",mediaType:"text",buffer:Buffer.alloc(0)});
+  for(names of [["other"],["transcript","transcript"]]) {
+   c.download.mockClear();await expect(run()).rejects.toMatchObject({remoteStopped:true});expect(c.download).not.toHaveBeenCalled();
+  }
+ });
+ it("collects only foreground even when the frozen workflow required a now-absent mask",async()=>{
+  const conf=buildModalToolDraft(toolWorkflows[0]).providerConfig,c=client(),normal=c.json.getMockImplementation()!;
+  const foreground={output_key:"images",media_type:"image",output_name:"foreground",asset_id:"foreground-file"};
+  let assets:unknown[]=[{output_key:"images",media_type:"image",output_name:"mask",asset_id:"mask-file"},foreground];
+  c.json.mockImplementation(async(path,init)=>path.endsWith("/assets")?{job_id:"job",assets,pagination:{has_more:false}}:normal(path,init));
+  const run=(repo:ModalJobRepository=repository())=>executeModalJob(conf,{dynamicParams:{image:"https://media.example/source.png"}},"foreground-tool",repo,{client:c,outputNames:["foreground"]});
+  expect((await run()).outputs.map(output=>output.outputName)).toEqual(["foreground"]);
+  expect(c.download).toHaveBeenCalledTimes(1);
+  expect(c.download).toHaveBeenCalledWith("job","foreground-file","image",expect.any(Number));
+  assets=[foreground];c.download.mockClear();c.json.mockClear();
+  const frozen={requestId:"foreground-tool",fingerprint:"frozen",jobId:"job",createdAt:new Date(),submission:{inputs:{image:"uploaded.png"},advanced:{},execution:{config:conf,values:{image:"https://media.example/source.png"},origin:c.origin}}};
+  const resume={find:async()=>frozen,acquire:async()=>({...frozen,lease:"lease"}),save:vi.fn(),release:vi.fn()};
+  expect((await run(resume)).outputs).toHaveLength(1);
+  expect(c.download).toHaveBeenCalledTimes(1);
+  expect(c.upload).toHaveBeenCalledTimes(1); // Only the first new job uploaded an input.
+  expect(c.json.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+  for(assets of [[],[foreground,foreground]]){
+   if(!assets.length)assets=[{output_key:"images",output_name:"mask",asset_id:"mask-file"}];
+   c.download.mockClear();await expect(run()).rejects.toMatchObject({code:"MODAL_REQUIRED_OUTPUT_INVALID",remoteStopped:true});expect(c.download).not.toHaveBeenCalled();
+  }
+ });
+ it.each([false,true])("requires terminal evidence after tool cancellation (confirmed=%s)",async confirmed=>{
+  const c=client("pending"),abort=new AbortController();let deleted=false;
+  c.json.mockImplementation(async(_path,init)=>{
+   if(init?.method==="DELETE"){deleted=true;return {id:"job",status:"pending"};}
+   return {id:"job",status:deleted&&confirmed?"cancelled":"pending"};
+  });
+  const result=executeModalJob(buildModalToolDraft(toolWorkflows[2]).providerConfig,{dynamicParams:{audio:"https://media.example/input.wav"}},"cancel-tool",repository(),{client:c,signal:abort.signal,sleep:async()=>{abort.abort();}});
+  await expect(result).rejects.toMatchObject(confirmed?{code:"MODAL_ABORTED",remoteStopped:true}:{code:"MODAL_FAILED_CANCEL_UNCONFIRMED",remoteStopped:false});
+  expect(c.json.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+ });
+});
 describe("Modal managed execution",()=>{
  it("retries an upload timeout before submitting exactly one GPU job",async()=>{
   const c=client(),r=repository();

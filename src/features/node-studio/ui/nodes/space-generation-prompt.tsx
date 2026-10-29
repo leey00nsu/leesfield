@@ -9,7 +9,7 @@ import { FolderOpen } from "lucide-react";
 import { GenerationPromptSurface } from "@/shared/ui/generation-prompt-field";
 import { AppPromptEditor } from "@/shared/ui/app-prompt-editor";
 import { NodeTextEditor } from "@/shared/ui/node-text-editor";
-import { AppPromptMessage } from "@/shared/ui/app-prompt-message";
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
 import { AppMediaActionButton } from "@/shared/ui/app-media-action-button";
 import { AppButton } from "@/shared/ui/app-button";
 import { GenerationReferenceAttachments } from "@/shared/ui/generation-reference-attachments";
@@ -150,9 +150,9 @@ function SpaceGenerationPromptContent({ nodeId, config, modality, connected: hos
           publish(next);
         }} />}
         </NodeTextEditor> : undefined}
-      feedback={<>{progress && <p className="text-xs text-muted-foreground" role="status">{ko ? `${progress.completed}/${progress.total}회 · 성공 ${progress.completed - progress.failed} · 실패 ${progress.failed}${progress.running ? " · 생성 중" : ""}` : `${progress.completed}/${progress.total} runs · ${progress.completed - progress.failed} succeeded · ${progress.failed} failed${progress.running ? " · generating" : ""}`}</p>}{connected && <p className="text-xs text-muted-foreground">{ko ? "연결된 프롬프트를 사용합니다." : "Using the connected prompt."}</p>}
-        {error && <AppPromptMessage>{error}</AppPromptMessage>}
-        {inputIssue && <AppPromptMessage>{t(inputIssue === "referenceRequired" ? "referenceMissing" : inputIssue)}</AppPromptMessage>}</>}
+      feedback={<>{connected && <p className="text-xs text-muted-foreground">{ko ? "연결된 프롬프트를 사용합니다." : "Using the connected prompt."}</p>}
+        {error && <SpaceNodeErrorNotice message={error} />}
+        {inputIssue && <SpaceNodeErrorNotice key={inputIssue} message={t(inputIssue === "referenceRequired" ? "referenceMissing" : inputIssue)} />}</>}
       footer={<div className="px-4 pb-4 pt-2"><div className="flex min-w-0 flex-wrap items-center gap-2">
         <GenerationModelSection modality={modality} items={models.map(model => ({ id: model.key, name: model.label, vendor: model.vendor, provider: model.provider, ...resolveGenerationCapabilities(model) }))}
           activeId={model?.key ?? null} disabled={disabled} loading={authoring.isLoading} className="min-w-0 flex-[1_1_14rem]"
@@ -258,8 +258,8 @@ function SpaceGenerationAttachment({ nodeId, modelKey, slot, slots, disabled, sl
         <AppMediaActionButton disabled={disabled || busy}
           onClick={() => { pickerGuard.current=authoring.captureNodeInputGuard?.(nodeId,slot); setOpen(true); }}><FolderOpen className="size-4" />{ko ? "에셋" : "Assets"}</AppMediaActionButton>
       } onChange={next => mutate(next)} />
-    {error && <AppPromptMessage>{error}</AppPromptMessage>}
-    {ids.length > slot.limit && <AppPromptMessage>{ko ? `최대 ${slot.limit}개까지 첨부할 수 있습니다.` : `Attach up to ${slot.limit} files.`}</AppPromptMessage>}
+    {error && <SpaceNodeErrorNotice message={error} />}
+    {ids.length > slot.limit && <SpaceNodeErrorNotice message={ko ? `최대 ${slot.limit}개까지 첨부할 수 있습니다.` : `Attach up to ${slot.limit} files.`} />}
     <MediaAssetPicker mediaType={slot.field.media!} selectedAssetId={ids[0] ?? null}
       writable={!disabled && !busy} open={open} onOpenChange={setOpen} onSelect={asset => {
         if (!pickerGuard.current || pickerGuard.current()) void mutate(undefined, asset.id);

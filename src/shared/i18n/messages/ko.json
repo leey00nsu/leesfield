@@ -234,7 +234,8 @@
       "beta": "베타",
       "version": "버전 {version}",
       "unknown": "알 수 없음",
-      "user": "사용자"
+      "user": "사용자",
+      "texts": "텍스트"
     },
     "brand": {
       "name": "leesfield",
@@ -654,6 +655,7 @@
     }
   },
   "history": {
+    "transcriptEmpty": "인식된 음성이 없습니다.",
     "title": {
       "leading": "생성",
       "accent": "히스토리"
@@ -700,7 +702,8 @@
       "image": "이미지",
       "video": "비디오",
       "audio": "오디오",
-      "assistant": "AI 어시스턴트"
+      "assistant": "AI 어시스턴트",
+      "text": "전사"
     },
     "origins": {
       "generation": "생성",
@@ -963,7 +966,8 @@
         "image": "이미지",
         "video": "비디오",
         "audio": "오디오",
-        "llm": "AI 어시스턴트"
+        "llm": "AI 어시스턴트",
+        "text": "텍스트"
       },
       "default": "기본",
       "inactive": "비활성",
@@ -2394,6 +2398,7 @@
       "unknown": "접수 경로 확인 불가"
     },
     "statuses": {
+      "cancellation_pending": "취소 확인 중",
       "suspended": "처리 보류",
       "ready": "서비스 대기",
       "retry_wait": "자동 재시도 대기",
@@ -2558,6 +2563,7 @@
       "QUEUE_REDRIVE_NODE_ACTIVE": "같은 노드에 다른 작업이 진행 중입니다.",
       "QUEUE_REDRIVE_MODEL_UNAVAILABLE": "해당 모델을 사용할 수 없습니다.",
       "QUEUE_REDRIVE_CREDENTIAL_REVOKED": "필요한 모델 자격 증명 또는 API 키를 사용할 수 없습니다.",
+      "QUEUE_TOOL_REDRIVE_UNSUPPORTED": "이 편집 도구는 운영 화면의 재투입을 지원하지 않습니다.",
       "QUEUE_REDRIVE_SNAPSHOT_INVALID": "저장된 실행 입력을 검증할 수 없습니다.",
       "QUEUE_REDRIVE_SNAPSHOT_MISSING": "재현 가능한 실행 입력이 없습니다.",
       "QUEUE_REDRIVE_INPUT_LIMIT": "검토할 입력이 조회 한도를 초과했습니다.",

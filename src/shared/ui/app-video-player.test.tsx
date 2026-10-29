@@ -1,3 +1,5 @@
+import { observeErrorToasts, latestToastAction, retryToast } from "@/test-utils/toast-recovery";
+import { appToast } from "./app-toast";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -209,8 +211,8 @@ describe("AppVideoPlayer", () => {
     const ref = createRef<HTMLVideoElement>(); mount(<AppVideoPlayer src="/broken.mp4" ref={ref} />);
     const video = ref.current!; fireEvent.error(video); expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     Object.defineProperty(video, "error", { configurable: true, value: { code: 4 } }); fireEvent.error(video);
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not play the video.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" })); expect(video.load).toHaveBeenCalled(); expect(video.play).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument(); await latestToastAction();
+    await retryToast(); expect(video.load).toHaveBeenCalled(); expect(video.play).toHaveBeenCalledOnce();
     await act(async () => {}); expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -224,7 +226,7 @@ describe("AppVideoPlayer", () => {
     const { rerender } = mount(<AppVideoPlayer src="/capable.mp4" ref={ref} />); metadata(ref.current!);
     fireEvent.click(screen.getByRole("button", { name: "Picture in Picture" })); expect(pip).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Enter full screen" }));
-    await act(async () => {}); expect(screen.getByText("Full screen is unavailable.")).toHaveAttribute("role", "status");
+    await act(async () => {}); expect(appToast.error).toHaveBeenCalledWith("Full screen is unavailable.", undefined); expect(screen.queryByText("Full screen is unavailable.")).not.toBeInTheDocument();
     const video = ref.current;
     rerender(<AppVideoPlayer src="/capable.mp4" ref={ref} inlineOnly />);
     expect(ref.current).toBe(video); expect(video).toHaveAttribute("disablepictureinpicture"); expect(video).toHaveAttribute("controlslist", "nofullscreen");
@@ -265,3 +267,5 @@ it("shows shared skeleton until the first frame, preserves callbacks and clears 
  expect(ref.current).not.toHaveAttribute("src");
  expect(screen.getByRole("status",{name:"Loading media"})).toBeInTheDocument();
 });
+
+beforeEach(observeErrorToasts);

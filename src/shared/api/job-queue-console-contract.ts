@@ -1,3 +1,4 @@
+import type { EditingCapability } from "../editing-tools/tool-contract";
 import { z } from "zod";
 
 export const queueJobKinds = ["generate_image", "generate_video", "generate_audio", "media_operation", "assistant", "storage_cleanup"] as const;
@@ -26,6 +27,7 @@ export const consoleFailedQuerySchema = consoleQuerySchema.extend({
 export const consoleChildQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20), cursor: z.string().min(1).max(2048).optional() }).strict();
 export type ConsoleReason = "QUEUE_PAUSED" | "RETRY_DELAY" | "SCHEDULED" | "GROUP_CLOSED" | "GROUP_BLOCKED" | "MODEL_UNAVAILABLE" | "RESOURCE_FULL" | "CANCEL_REQUESTED" | "CONDITIONS_PENDING";
 export type ConsoleJob = {
+  editingTool?: { capability: EditingCapability; key: string | null };
   id: string; kind: ConsoleKind; status: ConsoleStatus; version: number; cycle: number;
   sourceType: string; sourceId: string; sourceRevision: number; executionType: string; executionId: string;
   createdAt: string; updatedAt: string; availableAt: string; cancelRequestedAt: string | null;

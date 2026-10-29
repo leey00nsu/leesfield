@@ -103,6 +103,7 @@ function operation(overrides: Partial<MediaOperationRecord> = {}): MediaOperatio
     inputs: [],
     outputs: [],
     outputBindings: [],
+    outputText: null,
     ...overrides,
   };
 }

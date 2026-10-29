@@ -1,3 +1,4 @@
+import { ConsoleJobStatus } from "./console-common";
 import { consoleInterval, cycleAdmission, cycleStart, waitingUntil } from "./queue-times";
 import {useState} from "react";
 import {AppDateTimePicker} from "@/shared/ui/app-calendar";
@@ -19,6 +20,13 @@ afterEach(()=>{cleanup();focusManager.setFocused(undefined);vi.unstubAllGlobals(
 function setupFetch(){const urls:URL[]=[];const fetch=vi.fn(async(input:string)=>{const url=new URL(input,"http://localhost");urls.push(url);
   return Response.json(url.pathname.endsWith("overview")?fixtureOverview:/\/jobs\/[^/]+$/.test(url.pathname)?fixtureDetail(url.pathname.split('/').at(-1)):{sampledAt:fixtureOverview.sampledAt,items:url.pathname.endsWith("failed-jobs")?[]:fixtureJobs,nextCursor:null});});vi.stubGlobal("fetch",fetch);return{urls,fetch};}
 describe("queue monitoring interactions",()=>{
+  it("distinguishes a cancelled or failed source from a still-held queue attempt",()=>{
+    const view=renderWithIntl(<ConsoleJobStatus job={{kind:"media_operation",status:"active",sourceStatus:"cancelled",primaryReason:null}}/>);
+    expect(screen.getByText("취소 확인 중")).toBeInTheDocument();expect(screen.queryByText("실행 중")).not.toBeInTheDocument();
+    view.rerender(<ConsoleJobStatus job={{kind:"media_operation",status:"active",sourceStatus:"failed",primaryReason:null}}/>);
+    expect(screen.getByText("결과 확인 필요")).toBeInTheDocument();
+  });
+
   it("opens current jobs with five sidebar destinations and mounts only the selected console",async()=>{
     const {urls}=setupFetch(),user=userEvent.setup();renderWithIntl(<MonitoringDashboardScreen/>);
     expect(await screen.findByText("Example job 1")).toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { logSafeError } from "@/server/observability/request-observability";
 import {
-  QUEUE_POLL_INTERVAL_MS, QUEUE_HEARTBEAT_MS, QUEUE_DRAIN_TIMEOUT_MS,
+  QUEUE_POLL_INTERVAL_MS, QUEUE_HEARTBEAT_MS, QUEUE_DRAIN_TIMEOUT_MS, QUEUE_LEASE_MS,
   QueueContractError, type QueueJobKind,
 } from "./contracts";
 import type { QueueHandler } from "./job-queue-handler";
@@ -115,7 +115,11 @@ export function createQueueRunner(handlers: readonly QueueHandler[], options: {
   }
 
   function start() {
-    if (stopping || timer) return;
+    if (stopping) return;
+    if (timer && (lastHeartbeatAt === null || Date.now() - lastHeartbeatAt < QUEUE_LEASE_MS)) return;
+    // A dev runtime can retain its global runner after its old timers stop.
+    // Re-arm polling on the next explicit start; pump remains single-flight.
+    if (timer) clearInterval(timer);
     timer = setInterval(() => void pump().catch(report), QUEUE_POLL_INTERVAL_MS);
     timer.unref?.();
     void pump().catch(report);

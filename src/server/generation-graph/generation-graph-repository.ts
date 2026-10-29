@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { copySpaceConfig } from "./copy-space-config";
 import { directEditTypes, isDirectEditPort } from "@/shared/media-assets/direct-media-edit";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 import { objectRecord } from "@/server/media-edits/direct-edit-target";
 
 import { prisma } from "@/server/db/prisma";
@@ -373,7 +374,7 @@ async function assertCanonicalAssets(
   input: UpdateGenerationGraphInput,
 ) {
   const outputSelections = input.nodes.flatMap((node) =>
-    node.selectedOutputAssetId
+    node.selectedOutputAssetId && !(node.kind.startsWith("input.") && objectRecord(node.config).assetId === node.selectedOutputAssetId)
       ? [{ nodeId: node.id, nodeKind: node.kind, assetId: node.selectedOutputAssetId }]
       : [],
   );
@@ -547,10 +548,10 @@ async function update(
       const saved = savedNodes.get(node.id);
       const oldConfig = objectRecord(saved?.config), nextConfig = objectRecord(node.config);
       const old = objectRecord(oldConfig.resultSource), next = objectRecord(nextConfig.resultSource);
-      return saved && typeof old.portId === "string" && isDirectEditPort(old.portId) && old.executionId
+      return saved && typeof old.portId === "string" && (isDirectEditPort(old.portId)||isToolOutputPort(old.portId)) && old.executionId
         && old.executionId === next.executionId && old.state !== "pending" && next.state === "pending"
         ? { ...node, selectedOutputAssetId: saved.selectedOutputAssetId,
-          config: { ...nextConfig, assetId: oldConfig.assetId ?? null, resultSource: oldConfig.resultSource } as typeof node.config }
+          config: { ...nextConfig, ...(node.kind==="input.prompt"?{text:oldConfig.text}:{assetId: oldConfig.assetId ?? null}), resultSource: oldConfig.resultSource } as typeof node.config }
         : node;
     }) };
     assertUnavailableNodesPreserved(existing.nodes, input.nodes);

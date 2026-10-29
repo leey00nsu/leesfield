@@ -1,18 +1,19 @@
 import { Boxes } from "lucide-react";
 import { useTranslations } from "next-intl";
-import type { ModelCatalogItem } from "@/features/model-management/model/model-catalog";
+import type { ModelCatalogItem, ModelDisplayItem } from "@/features/model-management/model/model-catalog";
 import { AppSkeleton } from "@/shared/ui/app-skeleton";
 import { ModelCard, modelRowLayoutClassName } from "@/features/model-management/ui/model-card";
 
 import { AppResourceList, AppResourceEmpty } from "@/shared/ui/app-resource-list";
 
 interface ModelListProps {
-  items: ModelCatalogItem[];
+  items: ReadonlyArray<ModelCatalogItem | ModelDisplayItem>;
   emptyMessage?: string;
   onEdit?: (key: string) => void;
+  onEditOpen?: (trigger: HTMLElement) => void;
 }
 
-export function ModelList({ items, emptyMessage, onEdit }: ModelListProps) {
+export function ModelList({ items, emptyMessage, onEdit, onEditOpen }: ModelListProps) {
   const tEmpty = useTranslations("model.empty");
   const resolvedEmptyMessage = emptyMessage ?? tEmpty("default");
 
@@ -28,7 +29,7 @@ export function ModelList({ items, emptyMessage, onEdit }: ModelListProps) {
     >
       {items.map((item) => (
         <div key={`${item.type}-${item.key}`} role="listitem">
-          <ModelCard item={item} onEdit={onEdit} />
+          <ModelCard item={item} onEdit={onEdit} onEditOpen={onEditOpen} />
         </div>
       ))}
     </AppResourceList>

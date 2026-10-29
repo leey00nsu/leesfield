@@ -484,6 +484,22 @@ describe("nodeExecutionService", () => {
     expect(gradioInputValues(getGradioContract(model)!,generationPayload(model as Parameters<typeof generationPayload>[0],payload) as Record<string,unknown>)).toEqual({dialogue:"connected prompt"});
   });
 
+  it("uses the saved transcript as a downstream prompt without following its audio provenance edge", async () => {
+    const state = setup();
+    const config = { text: "완료된 전사를 사용", resultSource: { nodeId: "original-audio", executionId: "tool-run", portId: "tool_transcript", index: 0, state: "completed" } };
+    const target = { ...storedNode(), incomingEdges: [{
+      id: "use-transcript", sourceNodeId: "transcript", sourcePortId: "text", targetPortId: "prompt", sortOrder: 0, createdAt: new Date(),
+      sourceNode: { id: "transcript", kind: "input.prompt", configVersion: 1, config, selectedOutputAssetId: null },
+    }] };
+    const transcript = { id: "transcript", kind: "input.prompt", configVersion: 1, config, graph: target.graph, incomingEdges: [{
+      id: "provenance", sourceNodeId: "original-audio", sourcePortId: "tool_transcript", targetPortId: "text", sortOrder: 0, createdAt: new Date(),
+      sourceNode: { id: "original-audio", kind: "input.audio", configVersion: 1, config: { assetId: "audio" }, selectedOutputAssetId: null },
+    }] };
+    vi.mocked(state.repository.getOwnedNode).mockImplementation(async (_owner, _graph, id) => id === "transcript" ? transcript : target);
+    await state.service.execute("owner@example.com", "graph-1", "node-1", { expectedGraphVersion: 4 });
+    expect(state.submitImage.mock.calls[0][0].payload.prompt).toBe("완료된 전사를 사용");
+  });
+
   it.each(["input.image", "edit.image.splitGrid"])("resolves media references from %s and chained prompts", async (sourceKind) => {
     const state = setup();
     const target = {

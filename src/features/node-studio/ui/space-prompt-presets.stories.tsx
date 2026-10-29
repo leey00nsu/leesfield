@@ -79,7 +79,7 @@ function PresetCanvas({ inspector }: { inspector: boolean }) {
     </main>
   </NativeStoryProviders>;
 }
-const meta = { title: "Features/Node Studio/Prompt Presets", component: PresetPreview, parameters: { layout: "fullscreen" } } satisfies Meta<typeof PresetPreview>;
+const meta = { title: "Features/Node Studio/Prompt Presets", component: PresetPreview, parameters: { layout: "fullscreen", nextjs: { appDirectory: false } } } satisfies Meta<typeof PresetPreview>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Canvas: Story = {};

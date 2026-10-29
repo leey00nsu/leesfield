@@ -1,3 +1,5 @@
+import { toolHistoryParameters, toolTextHistorySelect, toolTextHistoryWhere, projectToolTextHistory } from "../editing-tool-history";
+import { isToolOperation } from "@/shared/editing-tools/tool-operation-contract";
 import { assistantHistorySelect, assistantHistoryWhere, projectAssistantHistory } from "../assistant-history";
 import { getOwnedHistoryRecord } from "../history-record";
 import type { ExternalHistorySelector } from "@/shared/api/platform-contract";
@@ -272,6 +274,7 @@ function operationWhere(query: HistoryQuery, ownerEmail: string): Prisma.MediaOp
     status: "completed",
     outputs: {
       some: {
+        NOT: { operationOutputBindings: { some: { portId: "tool_mask" } } },
         ...(query.type === "all" ? {} : { type: query.type as "image"|"video"|"audio" }),
       },
     },
@@ -282,11 +285,11 @@ function operationWhere(query: HistoryQuery, ownerEmail: string): Prisma.MediaOp
 export async function getHistory(
   searchParams: URLSearchParams,
   ownerEmail: string,
-  options: {includeAssistant?:boolean} = {},
+  options: {includeAssistant?:boolean; includeTools?:boolean} = {},
 ): Promise<HistoryResponse> {
   const query = parseHistoryQuery(searchParams);
   const includeAssistant=options.includeAssistant===true;
-  const mediaType=query.type==="assistant"?null:query.type;
+  const mediaType=query.type==="assistant"||query.type==="text"?null:query.type;
   const status = searchParams.get("status") ?? "all";
   const validStatus = ["pending", "processing", "uploading", "completed", "failed", "cancelled"].includes(status) ? status : "all";
   const scope = JSON.stringify([query.type, query.query, query.sort, validStatus, query.hidden ?? false, ...(includeAssistant?["assistant-enabled"]:[]), ...(query.model || query.prompt ? [query.model ?? "", query.prompt ?? ""] : [])]);
@@ -355,7 +358,7 @@ export async function getHistory(
         parameters: true, progress: true, createdAt: true, updatedAt: true, finishedAt: true,
         inputs: { orderBy: [{ portId: "asc" }, { sortOrder: "asc" }], select: { assetId: true } },
         outputs: {
-          where: { ...(query.type === "all" ? {} : { type: query.type as "image"|"video"|"audio" }) },
+          where: { NOT: { operationOutputBindings: { some: { portId: "tool_mask" } } }, ...(query.type === "all" ? {} : { type: query.type as "image"|"video"|"audio" }) },
           orderBy: { createdAt: "asc" }, take: 1,
           select: { id: true, status: true, type: true, storageUrl: true, legacyUrl: true, imageVariants: true },
         },
@@ -366,6 +369,12 @@ export async function getHistory(
       : Promise.resolve(0),
   ]);
 
+  const textWhere = { ...toolTextHistoryWhere(query, ownerEmail), ...(validStatus === "all" ? {} : { status: validStatus as Prisma.MediaOperationWhereInput["status"] }) };
+  const textPromise = options.includeTools && (query.type === "all" || query.type === "text") ? Promise.all([
+    prisma.mediaOperation.findMany({ where: { ...textWhere, AND: [cursorWhere(cursor, 3, "id", asc)] }, orderBy: [orderBy, { id: asc ? "asc" : "desc" }], take, select: toolTextHistorySelect }),
+    query.includeTotal ? prisma.mediaOperation.count({ where: textWhere }) : Promise.resolve(0),
+  ]) : emptyPage;
+  const [texts, textTotal] = await textPromise;
   const assistantWhere={...assistantHistoryWhere(query,ownerEmail),...(validStatus==="all"?{}:{status:validStatus as Prisma.AssistantExecutionWhereInput["status"]})};
   const assistantPromise=includeAssistant&&(query.type==="all"||query.type==="assistant")&&!query.hidden&&validStatus!=="uploading"?Promise.all([
     prisma.assistantExecution.findMany({where:{...assistantWhere,AND:[cursorWhere(cursor,4,"id",asc)]},orderBy:[orderBy,{id:asc?"asc":"desc"}],take,select:assistantHistorySelect}),
@@ -400,7 +409,7 @@ export async function getHistory(
         id: operation.id,
         type: operation.type,
         configVersion: operation.configVersion,
-    parameters: previewHistoryValue(operation.parameters),
+    parameters: isToolOperation(operation.type) ? toolHistoryParameters(operation.parameters) : previewHistoryValue(operation.parameters),
       },
       status: "completed",
       prompt: "",
@@ -433,6 +442,7 @@ export async function getHistory(
     })))),
     ...operationItems,
     ...assistants.map(row=>projectAssistantHistory(row)),
+    ...texts.map(row => projectToolTextHistory(row)),
   ].sort((a, b) => compareHistory(a, b, asc));
   const page = items.slice(pageOffset, pageOffset + query.limit);
 
@@ -440,7 +450,7 @@ export async function getHistory(
     items: page,
     nextCursor: items.length > pageOffset + query.limit && page.length ? encodeHistoryCursor(page[page.length - 1], scope) : null,
     total: query.includeTotal
-      ? imageTotal + videoTotal + audioTotal + operationTotal + assistantTotal
+      ? imageTotal + videoTotal + audioTotal + operationTotal + assistantTotal + textTotal
       : null,
     limit: query.limit,
     offset: pageOffset,
@@ -460,7 +470,7 @@ export async function getHistoryRecordItem(owner: string, id: string, selector: 
     const output = record.outputs[0]; if (!output) return null;
     item = { id: record.id, type: output.type, origin: "edit", assetId: output.id, graphId: record.graphId,
       graphNodeId: record.graphNodeId, sourceAssetIds: record.inputs.map(input => input.assetId),
-      operation: { id: record.id, type: record.type, configVersion: record.configVersion, parameters: previewHistoryValue(record.parameters) },
+      operation: { id: record.id, type: record.type, configVersion: record.configVersion, parameters: isToolOperation(record.type) ? toolHistoryParameters(record.parameters) : previewHistoryValue(record.parameters) },
       status: record.status, prompt: "", model: null, createdAt: record.createdAt.toISOString(),
     finishedAt: record.finishedAt?.toISOString() ?? null, updatedAt: record.updatedAt.toISOString(),
       progress: record.progress, resultUrl: result.url, thumbnailUrl: output.type === "image" ? result.url : null, errorMessage: previewHistoryText(record.errorMessage) };

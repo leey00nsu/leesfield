@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AudioLines, Image, Sparkles, Video } from "lucide-react";
+import { AudioLines, FileText, Image, Sparkles, Video } from "lucide-react";
 import { modelProviderLabel } from "@/shared/model-catalog/provider-display";
 import { AppModalityTag } from "./app-modality-tag";
 import { appResourceRowIconClassName } from "./app-resource-list";
@@ -8,14 +8,14 @@ type AppModelIdentityProps = {
   name: ReactNode;
   identifier?: string;
   provider: string;
-  type: "image" | "video" | "audio" | "llm";
+  type: "image" | "video" | "audio" | "llm" | "text";
   modalities: readonly string[];
   badge?: ReactNode;
   audioLabel?: string;
 };
 
 export function AppModelIdentity({ name, identifier, provider, type, modalities, badge, audioLabel }: AppModelIdentityProps) {
-  const Icon = { image: Image, video: Video, audio: AudioLines, llm: Sparkles }[type];
+  const Icon = { image: Image, video: Video, audio: AudioLines, llm: Sparkles, text: FileText }[type];
   return <>
     <div data-model-type-icon="" className={appResourceRowIconClassName}>
       <Icon className="size-6 text-white/66" aria-hidden />

@@ -17,7 +17,7 @@ async function getObservedHandler(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const payload = await getHistoryStatus(searchParams, session.adminEmail,{includeAssistant:true});
+    const payload = await getHistoryStatus(searchParams, session.adminEmail,{includeAssistant:true,includeTools:true});
 
     return NextResponse.json(payload, {
       headers: {

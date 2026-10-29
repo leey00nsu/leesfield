@@ -70,11 +70,12 @@ export async function hydrateConsoleJobs(tx: ConsoleReadTx, ids: string[], sampl
   if (!ids.length) return [];
   const jobs = await tx.queueJob.findMany({ where: { id: { in: ids } }, select: consoleJobSelect });
   const metadata = await tx.$queryRaw<(ConsoleSource & { jobId: string })[]>(Prisma.sql`
-    SELECT j.id AS "jobId", s.id, s.status, s.model, s."nodeId", n."graphId",s."requestId",original."requestId" AS "sourceRequestId", ${consoleOriginSql} AS origin,
+    SELECT j.id AS "jobId", o.type AS "operationType", s.id, s.status, s.model, s."nodeId", n."graphId",s."requestId",original."requestId" AS "sourceRequestId", ${consoleOriginSql} AS origin,
       CASE WHEN jsonb_typeof(n.config->'presentation'->'customTitle') = 'string'
         THEN left(n.config->'presentation'->>'customTitle',200) ELSE NULL END AS title
     FROM "QueueJob" j LEFT JOIN LATERAL ${consoleSourceSql(Prisma.sql`j."executionType"::text`, Prisma.sql`j."executionId"`)} s ON true
     LEFT JOIN LATERAL ${consoleSourceSql(Prisma.sql`j."sourceType"::text`,Prisma.sql`j."sourceId"`)} original ON true
+    LEFT JOIN "MediaOperation" o ON j."executionType" = 'media_operation' AND o.id = j."executionId"
     LEFT JOIN "GenerationGraphNode" n ON n.id = s."nodeId" WHERE j.id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))})`);
   const sources = new Map(metadata.map(s => [s.jobId, s]));
   const [admissions, timing] = await Promise.all([cycleAdmissions(tx,jobs.filter(j=>j.cycle>1).map(j=>({jobId:j.id,cycle:j.cycle}))),consoleCycleTiming(tx,ids)]);

@@ -1,10 +1,14 @@
-import { act } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { nodeExecutionKeys } from "../hook/use-node-executions";
 import { mediaAssetKeys } from "@/features/media-assets/hook/use-media-assets";
 import type { NodeExecutionDto } from "../model/node-execution-types";
-import { mountSpace, node, audioModel, llm } from "@/test-utils/space-browser";
+import { intl, mountSpace, node, audioModel, llm } from "@/test-utils/space-browser";
+
+import { AppAudioPlayer } from "@/shared/ui/app-audio-player";
+import { AppVideoPlayer } from "@/shared/ui/app-video-player";
+import { AppMediaDetailDialog, useMediaDetailDialog } from "@/shared/ui/app-media-detail-dialog";
 
 const el = (selector: string) => { document.querySelector(selector)!.setAttribute("data-testid", selector); return page.getByTestId(selector); };
 const dimensions = [390, 1440];
@@ -157,4 +161,79 @@ test("B19 Assistant source/result tabs, real clipboard, fixed copy position and 
   await expect.poll(() => navigator.clipboard.readText()).toBe(outputText);
   await expect.element(page.getByText("복사됨", { exact: true }).last()).toBeVisible();
   expect(card.getByText("복사됨", { exact: true }).query()).toBeNull();
+});
+
+function PlayerDetail({ kind }: { kind: "audio" | "video" }) {
+  const controller = useMediaDetailDialog(() => {});
+  return <AppMediaDetailDialog controller={controller} aria-label="Player details">
+    <div className="m-auto w-full max-w-xl p-4">
+      {kind === "audio" ? <AppAudioPlayer src="/assets/storybook/tone.wav" />
+        : <AppVideoPlayer src="/assets/cinema/movements/dolly-in.mp4" />}
+      <button type="button">Outside player settings</button>
+    </div>
+  </AppMediaDetailDialog>;
+}
+
+function assertPointerTarget(element: Element) {
+  const r = element.getBoundingClientRect();
+  expect(r.width).toBeGreaterThan(0);
+  expect(element.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))).toBe(true);
+}
+
+const playerPopupCases = dimensions.flatMap(width => (["audio", "video"] as const)
+  .flatMap(kind => (kind === "video" ? ["page", "canvas", "dialog", "fullscreen"] as const : ["page", "canvas", "dialog"] as const).map(surface => ({ width, kind, surface }))));
+test.each(playerPopupCases)("player settings receive real pointer input: $kind $surface $width", async ({ width, kind, surface }) => {
+  await page.viewport(width, 844);
+  let unchanged: (() => void) | undefined;
+  if (surface === "canvas") {
+    const { session } = await mountSpace({ selected: kind, nodes: [node(kind, kind === "audio" ? "input.audio" : "input.video", { assetId: kind })] });
+    const documentBefore = session.getDocument(), selectionBefore = session.getSnapshot().selectedNodeIds;
+    unchanged = () => { expect(session.getDocument()).toBe(documentBefore); expect(session.getSnapshot().selectedNodeIds).toEqual(selectionBefore); };
+  } else render(intl(surface === "dialog" ? <PlayerDetail kind={kind} /> : <div className="mx-auto w-full max-w-xl p-4">
+    {kind === "audio" ? <AppAudioPlayer src="/assets/storybook/tone.wav" /> : <AppVideoPlayer src="/assets/cinema/movements/dolly-in.mp4" />}
+    <button type="button">Outside player settings</button>
+  </div>));
+  const root = document.querySelector('[data-app-' + kind + '-player]')!;
+  root.setAttribute("data-testid", "player-under-test");
+  const player = page.getByTestId("player-under-test");
+  const native = root.querySelector<HTMLMediaElement>(kind)!;
+  if (surface === "fullscreen") {
+    await player.getByRole("button", { name: "Enter full screen", exact: true }).click();
+    await expect.poll(() => document.fullscreenElement).toBe(root);
+  }
+  const speed = player.getByRole("button", { name: "Playback speed: 1×", exact: true });
+  await speed.click();
+  const rate = page.getByRole("radio", { name: "1.5×", exact: true });
+  assertPointerTarget(rate.element());
+  if (surface === "fullscreen") expect(root.contains(rate.element())).toBe(true);
+  await rate.click();
+  expect(native.playbackRate).toBe(1.5); expect(native.defaultPlaybackRate).toBe(1.5);
+  await expect.element(player.getByRole("button", { name: "Playback speed: 1.5×", exact: true })).toHaveFocus();
+  const volumeTrigger = player.getByRole("button", { name: "Volume", exact: true });
+  await volumeTrigger.click();
+  const volume = page.getByRole("slider", { name: "Volume", exact: true });
+  const track = volume.element().closest('[role="group"]')!.firstElementChild!;
+  assertPointerTarget(track);
+  await page.elementLocator(track).click();
+  expect(native.volume).toBeCloseTo(.5, 1);
+  await commands.nativeDrag('[data-slot="popover-content"] [data-index="0"]', 25, 0);
+  expect(native.volume).toBeGreaterThan(.6);
+  expect(document.querySelector('[data-slot="popover-content"] [data-dragging]')).toBeNull();
+  (volume.element() as HTMLElement).focus(); await userEvent.keyboard("{Home}");
+  expect(native.volume).toBe(0); expect(native.muted).toBe(true);
+  await userEvent.keyboard("{End}"); expect(native.volume).toBe(1); expect(native.muted).toBe(false);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(volumeTrigger).toHaveFocus();
+  expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
+  if (surface === "dialog") await expect.element(page.getByRole("dialog", { name: "Player details", exact: true })).toBeVisible();
+  if (surface === "fullscreen") {
+    await player.getByRole("button", { name: "Exit full screen", exact: true }).click();
+    await expect.poll(() => document.fullscreenElement).toBeNull();
+  }
+  if (surface !== "canvas") {
+    await volumeTrigger.click();
+    await page.getByRole("button", { name: "Outside player settings", exact: true }).click();
+    await expect.element(page.getByRole("dialog", { name: "Volume", exact: true })).not.toBeInTheDocument();
+  }
+  unchanged?.();
 });

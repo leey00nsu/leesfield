@@ -13,6 +13,7 @@ import { useSpaceModelServices } from "./space-model-tools";
 import { SpaceNodeInspector } from "./space-node-inspector";
 import { useSpaceMediaDownload } from "../hook/use-space-media-download";
 import { SpaceMediaEditProvider } from "./space-media-edit-provider";
+import { SpaceEditingToolProvider } from "./space-editing-tool-provider";
 import { useSpaceOperationError } from "../hook/use-space-operation-error";
 
 const noServices: SpaceEditorServices = {};
@@ -36,10 +37,12 @@ export function SpaceEditor({ session, catalog, services = noServices, inputRunt
   return <SpaceEditorProvider session={session} scope={scope} catalog={catalog} services={combined} inputRuntime={inputRuntime}>
     <SpaceInputMediaProvider controller={media.controller}>
       <SpaceMediaEditProvider>
+      <SpaceEditingToolProvider>
       <SpaceCanvas settings={settings} className={className}>{children}</SpaceCanvas>
       {media.tools}
       {models.tools}
       <SpaceNodeInspector />
+      </SpaceEditingToolProvider>
       </SpaceMediaEditProvider>
     </SpaceInputMediaProvider>
   </SpaceEditorProvider>;

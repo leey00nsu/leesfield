@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 /* Video playback policy adapted from Node Banana's useVideoAutoplay.
  * Copyright (c) 2026 William Falloon. MIT License.
  *
@@ -194,7 +196,7 @@ function subscribeContentThumbnail(key: string, assetId: string, bytes: string |
 }
 
 function AdaptiveVariantImage({ asset, active, zoom = 1, imageFit = "cover", onLoadedDimensions }: Pick<SpaceMediaPreviewProps, "asset" | "zoom" | "imageFit" | "onLoadedDimensions"> & { active: boolean }) {
-  const tc = useCanvasTranslation(), t = useTranslations("nodeStudio.mediaNodes");
+  const t = useTranslations("nodeStudio.mediaNodes");
   const [element, setElement] = useState<HTMLDivElement | null>(null), [width, setWidth] = useState(350), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const key = sourceRevision(asset), storedThumbnail = parseImageVariants(asset.imageVariants)?.thumbnail?.url;
   const [thumbnail, setThumbnail] = useState(() => imageThumbnails.get(key) ?? null);
@@ -243,9 +245,9 @@ function AdaptiveVariantImage({ asset, active, zoom = 1, imageFit = "cover", onL
         const height = asset.height ?? thumbnail?.height ?? originalDimensions.current?.height ?? event.currentTarget.naturalHeight;
         if (width > 0 && height > 0) onLoadedDimensions?.({ width, height });
       }} />
-    {failed && <p className={styles.error} role="alert">{t("loadError")} <button type="button" onClick={() => {
+    {failed && <SpaceNodeErrorNotice message={t("loadError")} onRetry={() => {
       setFailed(false); setAttempt(value => value + 1);
-    }}>{tc("Retry")}</button></p>}
+    }} />}
   </div>;
 }
 

@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { gradioFormError, gradioFormMessage, gradioFieldLabel } from "./gradio-form-validation";
+import { transcriptionForm } from "@/test-utils/fixtures/editing-tool-form";
 import { fileFieldMaxItems } from "./gradio-contract";
 import { declaredFileCount } from "./file-input-limits";
 import type { GradioContract } from "./gradio-contract";
@@ -54,6 +55,11 @@ describe("generation readiness", () => {
   expect(gradioFormMessage(error,contract,"ko")).toBe("참조 파일 · First Frame: 필수 입력입니다.");
   expect(gradioFormMessage(error,contract,"en")).toBe("Reference files · First Frame: This field is required.");
   expect(gradioFormError(contract,{...values,dynamicParams:{...values.dynamicParams,in_1:"https://example.com/frame.png"}})).toBeNull();
+ });
+ it("validates tool configuration choices without requiring a generation output or a source upload", () => {
+  expect(gradioFormError(transcriptionForm, {dynamicParams:{language:"en",device:"gpu"}}, "configuration")).toBeNull();
+  expect(gradioFormError(transcriptionForm, {dynamicParams:{language:"unknown",device:"gpu"}}, "configuration")).not.toBeNull();
+  expect(gradioFormError(transcriptionForm, {}, "form")).not.toBeNull();
  });
  it("rejects blank prompt, wrong values and unsupported mappings", () => {
   const values={prompt:" ",dynamicParams:{in_1:"https://example.com/frame.png",count:0,flag:false}};

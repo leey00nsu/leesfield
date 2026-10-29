@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { useEffect, useRef, type ComponentRef } from "react";
 import { ReactCompareSlider } from "react-compare-slider";
 import { useTranslations } from "next-intl";
@@ -60,11 +62,7 @@ export function SpaceCompareNode({ nodeId }: { nodeId: string }) {
         {after && <small>{tc("Image B connected")}</small>}
         {((beforeId && beforeQuery.isLoading) || (afterId && afterQuery.isLoading)) && <small>{t("loading")}</small>}
       </div>}
-      {([beforeQuery, afterQuery] as const).map((query, index) => query.isError ? <div key={index} className={styles.error} role="alert">
-        {tc(index === 0 ? "Image A" : "Image B")}: {t("loadError")}
-        <button type="button" className="nodrag nopan" onPointerDown={event => event.stopPropagation()}
-          onKeyDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void query.refetch(); }}>{tc("Retry")}</button>
-      </div> : null)}
+      {([beforeQuery, afterQuery] as const).map((query, index) => query.isError ? <SpaceNodeErrorNotice key={index} message={`${tc(index === 0 ? "Image A" : "Image B")}: ${t("loadError")}`} onRetry={() => query.refetch()} /> : null)}
     </div>
   </SpaceNodeFrame>;
 }

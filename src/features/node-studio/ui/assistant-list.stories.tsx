@@ -67,7 +67,7 @@ function Preview() {
     <AppToaster />
   </main></NativeStoryProviders>;
 }
-const meta = { title: "Features/Node Studio/Assistant List", component: Preview, parameters: { layout: "fullscreen" } } satisfies Meta<typeof Preview>;
+const meta = { title: "Features/Node Studio/Assistant List", component: Preview, parameters: { layout: "fullscreen", nextjs: { appDirectory: false } } } satisfies Meta<typeof Preview>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Canvas: Story = {};

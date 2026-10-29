@@ -1,3 +1,4 @@
+import { uploadMediaFile } from "@/shared/api/media-upload";
 import { describe, expect, it, vi } from "vitest";
 import type { MediaAssetDto } from "@/shared/media-assets/media-asset-contract";
 import type { SpaceEditorDocument } from "./space-editor-types";
@@ -262,5 +263,41 @@ describe("native Input media transfers", () => {
     second.resolve(asset()); expect(await secondPromise).toBe(false);
     expect(ctx.session.getDocument().nodes).toHaveLength(1); expect(ctx.session.getDocument().edges).toHaveLength(0);
     ctx.dispose();
+  });
+});
+
+describe("Space input admission backpressure", () => {
+  it("keeps the mixed batch pending until rate-limited audio is accepted", async () => {
+    vi.useFakeTimers(); let audioAttempts = 0;
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/media-assets/uploads") {
+        const { intendedType } = JSON.parse(init!.body as string);
+        if (intendedType === "audio" && audioAttempts++ === 0) return Response.json({ message: "RATE_LIMITED" }, { status: 429, headers: { "Retry-After": "6" } });
+        return Response.json({ upload: { id: intendedType, upload: { url: "/binary/" + intendedType, method: "PUT" } } });
+      }
+      if (url.endsWith("/confirm")) { const type = url.split("/").at(-2) as MediaAssetDto["type"]; return Response.json({ asset: asset("saved-" + type, type) }); }
+      return new Response(null, { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const ctx = setup({ ...document(), nodes: [] }, vi.fn((file: File, type: MediaAssetDto["type"], signal: AbortSignal) => uploadMediaFile(file, type, undefined, signal)));
+    try {
+      const result = ctx.media.filesDrop([file(), new File(["wav"], "audio.wav", { type: "audio/wav" }), new File(["mp4"], "video.mp4", { type: "video/mp4" })], { x: 0, y: 0 });
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(ctx.session.getSnapshot().runtimeByNode.get("dropped-2")).toMatchObject({ uploadProgress: 0, uploadError: null });
+      expect(ctx.onError).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1); await result;
+      expect(ctx.session.getDocument().nodes.map(n => (n.config as { assetId: string }).assetId)).toEqual(["saved-image", "saved-audio", "saved-video"]);
+      expect(ctx.onError).not.toHaveBeenCalled(); expect(ctx.rememberAsset).toHaveBeenCalledTimes(3);
+    } finally { ctx.dispose(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+  });
+  it("clearing a node removes its waiting admission without late retries", async () => {
+    vi.useFakeTimers(); const fetcher = vi.fn(async () => Response.json({ message: "RATE_LIMITED" }, { status: 429, headers: { "Retry-After": "6" } }));
+    vi.stubGlobal("fetch", fetcher); const ctx = setup(undefined, vi.fn((file: File, type: MediaAssetDto["type"], signal: AbortSignal) => uploadMediaFile(file, type, undefined, signal)));
+    try {
+      const result = ctx.media.upload("input", file()); await vi.advanceTimersByTimeAsync(0);
+      expect(ctx.media.clear("input")).toBe(true); expect(await result).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000); expect(fetcher).toHaveBeenCalledTimes(1); expect(ctx.onError).not.toHaveBeenCalled();
+      expect(ctx.session.getDocument().nodes[0].config).toMatchObject({ assetId: null });
+    } finally { ctx.dispose(); vi.useRealTimers(); vi.unstubAllGlobals(); }
   });
 });

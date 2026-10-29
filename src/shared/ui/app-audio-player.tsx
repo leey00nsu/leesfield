@@ -7,7 +7,7 @@ import { useCanvasTranslation } from "@/shared/i18n/use-canvas-translation";
 import { cn } from "@/shared/lib/utils";
 import type { MediaAssetDto } from "@/shared/media-assets/media-asset-contract";
 import { getMediaAssetName } from "@/shared/media-assets/media-asset-name";
-import { AppButton } from "./app-button";
+import { AppErrorToast } from "./app-error-toast";
 import { AppMediaPreviewLoading } from "./app-media-preview-loading";
 import { AppMediaPlayerControls } from "./app-media-player-controls";
 import { AudioWaveformGraphic } from "./app-audio-waveform";
@@ -66,7 +66,7 @@ function AudioSource({ src, asset, active = true, embedded = false, controls = t
     </div>
     <AppMediaPlayerControls {...player} settings={settings} title={title} />
     {player.buffering && <span className={styles.status} role="status"><LoaderCircle className={styles.spinner} aria-hidden="true" />{locale === "ko" ? "버퍼링 중" : "Buffering"}</span>}
-    {player.error && <p className={styles.error} role="alert">{locale === "ko" ? "오디오를 재생하지 못했습니다. 다시 시도해 주세요." : "Could not play the audio. Try again."} <AppButton type="button" variant="ghost" size="sm" onClick={() => player.togglePlay(true)}>{tc("Retry")}</AppButton></p>}
+    {player.error && <AppErrorToast message={locale === "ko" ? "오디오를 재생하지 못했습니다. 다시 시도해 주세요." : "Could not play the audio. Try again."} retryLabel={tc("Retry")} onRetry={() => player.togglePlay(true)} />}
   </div>;
 }
 

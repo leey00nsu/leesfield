@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { editingCapabilitySchema } from "@/shared/editing-tools/tool-contract";
 import type { GradioContract, GradioField } from "./gradio-contract";
 import { gradioSchemaValidator, resolveGradioSchema } from "./gradio-json-schema";
 import { normalizeGradioSchema } from "./gradio-schema-normalization";
@@ -17,14 +18,28 @@ export const modalExecutionLimitsSchema = z.object({
  max_input_files:z.number().int().min(1).max(1000).default(64),
  max_output_bytes:z.number().int().min(1024).max(2_147_483_647).default(268_435_456),
  max_input_bytes:z.number().int().min(1024).max(536_870_912).default(52_428_800),
+ max_audio_duration_seconds:z.number().int().min(1).max(86_400).optional(),
 }).strict();
-export const modalWorkflowSchema = z.object({
+export const modalManagedWorkflowSchema = z.object({
  id:modalWorkflowIdSchema, name:z.string().min(1), version:z.string().optional(),
- category:z.enum(["image","video"]), output_media:z.array(z.enum(["image","video"])).length(1),
+ // Optional only for previously persisted snapshots. Discovery requires this field.
+ capability:editingCapabilitySchema.nullable().optional(),
+ category:z.enum(["image","video","audio"]), output_media:z.array(z.enum(["image","video","audio","text"])).length(1),
  input_schema:inputSchema, advanced_schema:inputSchema,
  ui_workflow_file:z.string().optional(), job_path:z.string().optional(),
  limits:modalExecutionLimitsSchema.partial().optional(),
+ outputs:z.record(z.string(),z.object({role:z.enum(["result","preview"]),output_name:z.string().regex(/^[a-z][a-z0-9_]{0,127}$/).optional()}).strict()).optional(),
+ required_outputs:z.array(z.string().min(1)).optional(),
 }).passthrough().superRefine((w,ctx)=>{
+ if(w.output_media[0]!=="text" && w.category!==w.output_media[0])ctx.addIssue({code:"custom",message:"MODAL_WORKFLOW_MEDIA"});
+ for(const name of Object.keys(w.advanced_schema.properties)) if(name in w.input_schema.properties) ctx.addIssue({code:"custom",message:"MODAL_DUPLICATE_INPUT:"+name});
+ const names=Object.values(w.outputs??{}).flatMap(output=>output.output_name?[output.output_name]:[]);
+ if(new Set(names).size!==names.length)ctx.addIssue({code:"custom",message:"MODAL_OUTPUT_NAME_DUPLICATE"});
+ if(w.required_outputs?.some(name=>!Object.values(w.outputs??{}).some(output=>output.role==="result"&&output.output_name===name)))ctx.addIssue({code:"custom",message:"MODAL_REQUIRED_OUTPUT_UNDECLARED"});
+});
+export type ModalManagedWorkflow=z.infer<typeof modalManagedWorkflowSchema>;
+export const modalDiscoveredWorkflowSchema = modalManagedWorkflowSchema.safeExtend({ capability: editingCapabilitySchema.nullable() });
+export const modalWorkflowSchema = modalManagedWorkflowSchema.safeExtend({capability:z.null().optional(),category:z.enum(["image","video"]),output_media:z.array(z.enum(["image","video"])).length(1)}).superRefine((w,ctx)=>{
  if(w.category!==w.output_media[0]) ctx.addIssue({code:"custom",message:"MODAL_WORKFLOW_MEDIA"});
  for(const name of Object.keys(w.advanced_schema.properties)) if(name in w.input_schema.properties) ctx.addIssue({code:"custom",message:"MODAL_DUPLICATE_INPUT:"+name});
 });
@@ -38,10 +53,22 @@ export const modalConfigSchema=z.object({
  try{modalInputContract(c.workflow);}catch(error){ctx.addIssue({code:"custom",message:error instanceof Error?error.message:"MODAL_WORKFLOW_SCHEMA"});}
 });
 export type ModalConfig=z.infer<typeof modalConfigSchema>;
-export function modalExecutionLimits(config:ModalConfig){return modalExecutionLimitsSchema.parse({...config.workflow.limits,...config.limits});}
+export const modalManagedConfigSchema=z.object({
+ connection_id:z.literal("default"),workflow_id:modalWorkflowIdSchema,
+ timeout_ms:z.number().int().min(1000).max(86_400_000).default(900_000),
+ limits:modalExecutionLimitsSchema.partial().optional(),workflow:modalManagedWorkflowSchema,
+}).strict().superRefine((c,ctx)=>{
+ if(c.workflow_id!==c.workflow.id)ctx.addIssue({code:"custom",message:"MODAL_WORKFLOW_ID"});
+ try{modalManagedInputContract(c.workflow);}catch(error){ctx.addIssue({code:"custom",message:error instanceof Error?error.message:"MODAL_WORKFLOW_SCHEMA"});}
+});
+export type ModalManagedConfig=z.infer<typeof modalManagedConfigSchema>;
+export function modalExecutionLimits(config:ModalManagedConfig){return modalExecutionLimitsSchema.parse({...config.workflow.limits,...config.limits});}
 const record=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
 export function modalInputContract(raw:unknown, parameters?:unknown):GradioContract {
- const workflow=modalWorkflowSchema.parse(raw),inputs:GradioField[]=[];
+ return modalManagedInputContract(modalWorkflowSchema.parse(raw),parameters);
+}
+export function modalManagedInputContract(raw:unknown, parameters?:unknown):GradioContract {
+ const workflow=modalManagedWorkflowSchema.parse(raw),inputs:GradioField[]=[];
  const definitions=record(parameters);
  const groups:NonNullable<GradioContract["inputGroups"]>=[];
  for(const section of ["input_schema","advanced_schema"] as const){
@@ -97,5 +124,6 @@ export function modalInputContract(raw:unknown, parameters?:unknown):GradioContr
   const defaults=Object.fromEntries(fields.filter(field=>field.default!==undefined).map(field=>[field.name.slice(group.prefix.length),field.default]));
   gradioSchemaValidator(gradioObjectAuthoringSchema(group.schema,defaults));
  }
- return {version:1,apiName:"/workflows/"+workflow.id,inputs,inputGroups:groups,output:{media:workflow.category,path:[],multiple:true},diagnostics:[],reviewed:true};
+ const media=workflow.output_media[0];
+ return {version:1,apiName:"/workflows/"+workflow.id,inputs,inputGroups:groups,output:media==="text"?null:{media,path:[],multiple:true},diagnostics:[],reviewed:true};
 }

@@ -6,6 +6,7 @@ import { useLocale } from "next-intl";
 import { useCanvasTranslation } from "@/shared/i18n/use-canvas-translation";
 import { cn } from "@/shared/lib/utils";
 import { AppButton } from "./app-button";
+import { AppErrorToast } from "./app-error-toast";
 import { AppMediaPreviewLoading } from "./app-media-preview-loading";
 import { AppMediaPlayerControls } from "./app-media-player-controls";
 import { mediaIsFullscreen, mediaTimeLabel, useAppMediaPlayer, type AppMediaSettings } from "./use-app-media-player";
@@ -119,7 +120,7 @@ function VideoSource({ src, active = true, embedded = false, controls = true, in
   if (!controls) return <span className={cn("relative block overflow-hidden", styles.previewFrame, className)} data-app-video-preview="" aria-busy={loadingPreview}>
     {media}
     {loadingPreview && <AppMediaPreviewLoading />}
-    {preview.error && <span className={styles.previewError} role="status">{tc("Could not play the video. Try again.")}</span>}
+    {preview.error && <AppErrorToast message={tc("Could not play the video. Try again.")} onRetry={() => player.togglePlay(true)} retryLabel={tc("Retry")} />}
   </span>;
   return <div ref={attachRoot} className={cn(styles.video, embedded && styles.embedded, "nodrag nopan nowheel", className)} data-app-video-player=""
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
@@ -144,8 +145,8 @@ function VideoSource({ src, active = true, embedded = false, controls = true, in
         aria-label={ko ? (fullscreen ? "전체 화면 종료" : "전체 화면") : (fullscreen ? "Exit full screen" : "Enter full screen")} onClick={() => void toggleFullscreen()}>{fullscreen ? <Minimize /> : <Maximize />}</AppButton>}
     </AppMediaPlayerControls>
     {player.buffering && preview.loaded && !player.error && <span className={styles.status} role="status"><LoaderCircle className={styles.spinner} aria-hidden="true" />{ko ? "버퍼링 중" : "Buffering"}</span>}
-    {player.error && <p className={styles.error} role="alert">{tc("Could not play the video. Try again.")} <AppButton type="button" variant="ghost" size="sm" onClick={() => player.togglePlay(true)}>{tc("Retry")}</AppButton></p>}
-    {actionError && <p className={styles.error} role="status">{actionError}</p>}
+    {player.error && <AppErrorToast message={tc("Could not play the video. Try again.")} retryLabel={tc("Retry")} onRetry={() => player.togglePlay(true)} />}
+    {actionError && <AppErrorToast key={actionError} message={actionError} />}
   </div>;
 }
 

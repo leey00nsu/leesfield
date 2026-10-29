@@ -21,9 +21,6 @@
 .textarea::placeholder { color: var(--muted-foreground); }
 .result { position: relative; display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; padding: 12px 4px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: white; font-size: 14px; line-height: 1.625; }
 .resultContent { flex: none; min-width: 0; }
-.pending { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 80px; padding: 12px; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; text-align: center; white-space: normal; pointer-events: none; }
-.pending svg { flex: none; }
-.pendingOverlay { position: absolute; z-index: 1; inset: 0; min-height: 0; }
 .results { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; white-space: normal; }
 .item { padding: 12px; border: 1px solid rgb(255 255 255 / 0.15); border-radius: 8px; background: rgb(255 255 255 / 0.05); }
 .item[data-selected="true"] { border-color: #60a5fa; background: rgb(59 130 246 / 0.1); }
@@ -32,4 +29,3 @@
 .itemCopy { width: 32px; height: 32px; border-radius: 4px; color: rgb(255 255 255 / 0.7); }
 .itemCopy svg { width: 16px; height: 16px; }
 .item p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.error { color: #fca5a5; font-size: 11px; }

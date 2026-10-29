@@ -20,8 +20,9 @@ export function AppRangeSlider({
   return (
     <Slider.Root
       className="nodrag w-full py-2 data-disabled:opacity-50"
-      value={value}
-      onValueChange={onValueChange}
+      value={value.length === 1 ? value[0] : value}
+      // Single-thumb pointer changes can be scalar; callers always receive arrays.
+      onValueChange={next => onValueChange(Array.isArray(next) ? next : [next])}
       min={min}
       max={max}
       step={step}

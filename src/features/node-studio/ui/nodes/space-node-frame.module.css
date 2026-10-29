@@ -42,7 +42,7 @@
   border-radius: inherit;
 }
 
-.content { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; padding: 16px 12px; contain: layout style; }
+.content { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; padding: 16px 12px; border-radius: inherit; contain: layout style; }
 /* Keep the pointer on a draggable surface until the user enters control mode.
  * Ports and native resize handles retain their independent interaction. */
 .shell[data-body-interactive="false"] .content,

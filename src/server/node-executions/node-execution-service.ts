@@ -1,4 +1,6 @@
+import { cancelToolOperation } from "@/server/editing-tools/tool-operation-service";
 import { Prisma } from "@prisma/client";
+import { isToolOperation, isToolOutputPort, toolOperationSnapshotSchema } from "@/shared/editing-tools/tool-operation-contract";
 import type { ExternalNodeSubmission } from "./external-node-submission";
 import { hydrateNodePromptPreset } from "@/features/node-studio/model/node-prompt-presets";
 import { prepareCinemaSubmission, cinemaSubmissionError } from "@/server/cinema/cinema-submission";
@@ -198,7 +200,7 @@ async function loadPassThroughEdge(
   visited: Set<string>,
 ) {
   const kind = sourceKind(edge);
-  if (["input.image", "input.audio", "input.video"].includes(kind) &&
+  if (["input.image", "input.audio", "input.video", "input.prompt"].includes(kind) &&
     (edge.sourceNode.config as { resultSource?: unknown } | null)?.resultSource) return null;
   const targetPortId = inputPassThroughPort(kind);
   if (!targetPortId) return null;
@@ -548,7 +550,18 @@ function toDto(record: StoredExecutionRecord): NodeExecutionDto {
   };
 }
 
+function toolResultNode(node: StoredNodeExecutionTarget) {
+  const source = recordObject(recordObject(node.config).resultSource);
+  return typeof source.portId === "string" && isToolOutputPort(source.portId);
+}
+function operationTargetsNode(operation: MediaOperationDto, graphId: string, nodeId: string) {
+  if (operation.graphId !== graphId) return false;
+  if (operation.graphNodeId === nodeId) return true;
+  const snapshot = isToolOperation(operation.type) ? toolOperationSnapshotSchema.safeParse(operation.parameters) : null;
+  return snapshot?.success && snapshot.data.results.some(result => result.nodeId === nodeId);
+}
 function operationToDto(operation: MediaOperationDto): NodeExecutionDto {
+  const toolSnapshot = isToolOperation(operation.type) ? toolOperationSnapshotSchema.safeParse(operation.parameters) : null;
   const errorCode = operation.status === "failed"
     ? operation.errorCode === "PROCESSOR_UNAVAILABLE"
       ? "PROCESSOR_UNAVAILABLE"
@@ -557,9 +570,10 @@ function operationToDto(operation: MediaOperationDto): NodeExecutionDto {
         : "PROCESSOR_FAILED"
     : null;
   return {
+    ...(toolSnapshot?.success ? { editingTool: { capability: toolSnapshot.data.capability, key: toolSnapshot.data.tool.key } } : {}),
     executionId: operation.id,
     executionKind: "media_operation",
-    mediaType: mediaTypeForKind(operation.type) ?? "image",
+    mediaType: operation.type === "tool.transcription" ? "text" : operation.type === "tool.vocal_separation" ? "audio" : mediaTypeForKind(operation.type) ?? "image",
     graphNodeId: operation.graphNodeId ?? "",
     status: operation.status,
     progress: operation.progress,
@@ -567,6 +581,7 @@ function operationToDto(operation: MediaOperationDto): NodeExecutionDto {
     modelKey: null,
     outputAssetIds: operation.outputAssetIds,
     outputBindings: operation.outputBindings,
+    ...(isToolOperation(operation.type) ? { outputText: operation.outputText ?? null } : {}),
     createdAt: operation.createdAt,
     finishedAt: operation.finishedAt,
   };
@@ -1116,6 +1131,7 @@ export function createNodeExecutionService(
       const kind = targetKind(node);
       const mediaType = mediaTypeForKind(kind);
       if (kind === "generate.assistant") return (await listAssistantExecutions(ownerEmail, graphId, nodeId)).map(assistantToDto);
+      if (toolResultNode(node)) return (await dependencies.listNodeOperations(ownerEmail, graphId, nodeId)).filter(operation => isToolOperation(operation.type)).map(operation => ({ ...operationToDto(operation), graphNodeId: nodeId }));
       if (!mediaType) throw new NodeExecutionConfigError({ node: ["NODE_TYPE_UNSUPPORTED"] });
       const definition = kind ? findNodeDefinition(kind) : null;
       const executions = definition?.executionMode === "browser-operation" || definition?.executionMode === "server-operation"
@@ -1130,12 +1146,12 @@ export function createNodeExecutionService(
       const node = await dependencies.repository.getOwnedNode(ownerEmail, graphId, nodeId);
       if ((sourceKind ?? node.kind) === "generate.assistant") return assistantToDto(await getAssistantExecution(ownerEmail, graphId, nodeId, executionId));
       const definition = findNodeDefinition(sourceKind ?? targetKind(node) ?? "");
-      if (definition?.executionMode === "browser-operation" || definition?.executionMode === "server-operation") {
+      if (toolResultNode(node) || definition?.executionMode === "browser-operation" || definition?.executionMode === "server-operation") {
         const operation = await dependencies.getOperation(ownerEmail, executionId);
-        if (operation.graphId !== graphId || operation.graphNodeId !== nodeId) {
+        if (!operationTargetsNode(operation, graphId, nodeId)) {
           throw new NodeExecutionConfigError({ node: ["NODE_EXECUTION_TARGET_INVALID"] });
         }
-        return operationToDto(operation);
+        return { ...operationToDto(operation), graphNodeId: nodeId };
       }
       return toDto(await dependencies.repository.findExecution(ownerEmail, graphId, nodeId, executionId, ...(sourceKind ? [sourceKind] : [])));
     },
@@ -1143,6 +1159,13 @@ export function createNodeExecutionService(
     async cancel(ownerEmail: string, graphId: string, nodeId: string, executionId: string, sourceKind?: string) {
       const node = await dependencies.repository.getOwnedNode(ownerEmail, graphId, nodeId);
       if ((sourceKind ?? node.kind) === "generate.assistant") return assistantToDto(await cancelAssistantExecution(ownerEmail, graphId, nodeId, executionId));
+      if (toolResultNode(node)) {
+        const operation = await dependencies.getOperation(ownerEmail, executionId);
+        const snapshot = isToolOperation(operation.type) ? toolOperationSnapshotSchema.safeParse(operation.parameters) : null;
+        if (!operationTargetsNode(operation, graphId, nodeId) || !snapshot?.success) throw new NodeExecutionConfigError({ node: ["NODE_EXECUTION_TARGET_INVALID"] });
+        await cancelToolOperation(ownerEmail, graphId, snapshot.data.sourceNodeId, executionId);
+        return { ...operationToDto(await dependencies.getOperation(ownerEmail, executionId)), graphNodeId: nodeId };
+      }
       const definition = findNodeDefinition(sourceKind ?? targetKind(node) ?? "");
       if (definition?.executionMode === "browser-operation" || definition?.executionMode === "server-operation") {
         const operation = await dependencies.getOperation(ownerEmail, executionId);

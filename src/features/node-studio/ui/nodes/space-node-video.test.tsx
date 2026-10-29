@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { observeErrorToasts, latestToastAction, retryToast } from "@/test-utils/toast-recovery";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { useEffect, useImperativeHandle, type ComponentProps, type HTMLAttributes, type ReactNode } from "react";
@@ -369,7 +370,7 @@ describe("SpaceVideoNode", () => {
     expect(view.session.getDocument()).toBe(view.document);
   });
 
-  it("keeps persisted history errors and retry inline while leaving completion status outside the source body", () => {
+  it("keeps persisted history errors and retry inline while leaving completion status outside the source body", async () => {
     mocks.executions = [execution()];
     const view = mount(operation("edit.video.extractFrames"), { persisted: false });
     expect(mocks.historyQuery).toHaveBeenLastCalledWith("space", "operation", false);
@@ -380,10 +381,10 @@ describe("SpaceVideoNode", () => {
     expect(view.container.querySelector("[data-space-video]")).not.toHaveTextContent("1m 0s total");
     mocks.executions = [execution({ executionId: "newest", createdAt: "2026-10-20T00:04:00.000Z", status: "failed", errorCode: "PROCESSOR_FAILED" })];
     mocks.historyError = true; view.refresh();
-    expect(screen.getByText(/PROCESSOR_FAILED/)).toBeInTheDocument();
-    const historyError = screen.getByText(messages.nodeStudio.execution.loadError).closest('[role="alert"]') as HTMLElement;
+    expect(screen.queryByText(/PROCESSOR_FAILED/)).not.toBeInTheDocument();
+    await latestToastAction();
     fireEvent.click(view.container.querySelector("[data-space-node-body]")!);
-    fireEvent.click(within(historyError).getByRole("button", { name: "Retry" }));
+    await retryToast();
     expect(mocks.retry).toHaveBeenCalledTimes(1);
     expect(view.session.getDocument().nodes[0].selectedOutputAssetId).toBe("selected-output");
   });
@@ -394,3 +395,5 @@ describe("SpaceVideoNode", () => {
     expect(mocks.historyQuery).toHaveBeenLastCalledWith("space", "operation", false);
   });
 });
+
+beforeEach(observeErrorToasts);

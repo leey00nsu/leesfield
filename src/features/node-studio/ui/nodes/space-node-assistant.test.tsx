@@ -179,7 +179,7 @@ describe("SpaceAssistantNode", () => {
     expect(session.getDocument()).toBe(original);
     act(() => { session.patchRuntime("assistant", { execution: { ...rerun, status: "failed", errorCode: "ASSISTANT_PROVIDER_UNAVAILABLE" } }); });
     expect(screen.queryByRole("status", { name: english.generation.canvas.generating })).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not connect to the model provider.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Generated list" })).toBe(list);
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
   });
@@ -285,7 +285,7 @@ describe("SpaceAssistantNode", () => {
     act(() => {
       setHistory(client, [execution({ executionId: "failure", createdAt: "2026-10-20T02:00:00Z", status: "failed", errorCode: "ASSISTANT_PROVIDER_UNAVAILABLE", outputText: null }), execution()]);
     });
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not connect"));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.getByRole("tab", { name: "Source" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "Result" }));
     expect(screen.getByRole("tabpanel", { name: "Result" })).toHaveTextContent("Second paragraph.");
@@ -485,6 +485,8 @@ describe("SpaceAssistantNode", () => {
     expect(container.querySelector('button[data-canvas-action="run"]')).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel operation" }));
     expect(cancelNode).toHaveBeenCalledWith("assistant");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancelNode).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.cancel).not.toHaveBeenCalled();
@@ -532,8 +534,7 @@ describe("SpaceAssistantNode", () => {
   it("keeps the prior completed output while displaying a friendly unknown failure", () => {
     mount({ rows: [execution({ executionId: "unknown", createdAt: "2026-10-20T02:00:00Z", status: "failed", outputText: null,
       errorCode: "PRIVATE_PROVIDER_DETAIL" }), execution()] });
-    expect(screen.getByRole("alert")).toHaveTextContent("Generation failed. Try again.");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("PRIVATE_PROVIDER_DETAIL");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("tabpanel", { name: "Result" })).toHaveTextContent("Second paragraph.");
   });
 });

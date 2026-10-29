@@ -28,6 +28,7 @@ import { useAppReducedMotion } from "@/shared/lib/use-app-reduced-motion";
 
 import { canonicalSpaceId, type SpaceFlowEdge } from "../model/space-editor-flow";
 import type { NodeExecutionDto } from "../model/node-execution-types";
+import { boundResultStatus, matchingResultExecution, resultExecutionOwner, resultSource } from "../model/generation-result-nodes";
 import { useSpaceEditor, useSpaceSelector, useSpaceViewSelector } from "./space-editor-provider";
 import styles from "./space-edge.module.css";
 
@@ -105,6 +106,13 @@ function ScopedSpaceEdge(props: EdgeProps<SpaceFlowEdge> & { canonicalEdgeId: st
     // A completed result is still a real input when a new executable consumes it.
     if (executable(target.kind) && (targetRuntime?.submissionPending === true
       || activeExecution(targetRuntime?.execution, targetId))) return true;
+    const binding = resultSource(target.config);
+    if (["input.image", "input.video", "input.audio", "input.prompt"].includes(target.kind) && binding
+      && binding.nodeId === sourceId && binding.portId === edge.sourcePortId && binding.executionId
+      && resultExecutionOwner(targetId, binding) === targetId) {
+      const status = boundResultStatus(binding, matchingResultExecution(targetId, binding, state.runtimeByNode));
+      return status === "pending" || status === "processing" || status === "uploading";
+    }
     if (!executable(source.kind) && !(supportsVideoCaptureOutput(source.kind) && edge.sourcePortId === videoCaptureOutputPortId)) return false;
     const runtime = state.runtimeByNode.get(sourceId);
     const executionId = activeExecution(runtime?.execution, sourceId) ? runtime?.execution?.executionId : undefined;

@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { FileAudio, FolderOpen, ImagePlus, LoaderCircle, Plus, Video, X } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -9,7 +11,8 @@ import { useCanvasTranslation } from "@/shared/i18n/use-canvas-translation";
 import { cn } from "@/shared/lib/utils";
 import { allowedMediaMimeTypes } from "@/shared/media-assets/media-asset-contract";
 import { AppMediaActionButton } from "@/shared/ui/app-media-action-button";
-import { GenerationPending } from "@/shared/ui/generation-canvas";
+import { SpaceNodePending } from "./space-node-pending";
+import { useSpaceNodeExecutionState } from "./space-node-execution-status";
 import { spaceNodeSize } from "../../model/space-editor-flow";
 import { useSpaceEditor, useSpaceInputRevision, useSpaceResolvedInput, useSpaceSelector, useSpaceVideoPreview } from "../space-editor-provider";
 import { useSpaceInputMedia, type SpaceInputExpectation } from "../space-input-media-provider";
@@ -17,6 +20,8 @@ import { useSpaceImageFit } from "../space-image-view-settings";
 import { SpaceMediaPreview, type SpaceMediaDimensions } from "./space-media-preview";
 import { useSpaceMediaEdit, useSpaceMediaEditDraft } from "../space-media-edit-provider";
 import { isDirectEditPort } from "@/shared/media-assets/direct-media-edit";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
+import { useSpaceEditingTool } from "../space-editing-tool-provider";
 import { SpaceNodeFrame } from "./space-node-frame";
 import styles from "./space-node-media.module.css";
 
@@ -27,6 +32,7 @@ function record(value: unknown): Record<string, unknown> {
 /** Canonical media input presenter. All durable writes and transfers belong to the controller. */
 export function SpaceMediaInputNode({ nodeId }: { nodeId: string }) {
   const mediaEdit = useSpaceMediaEdit();
+  const tool = useSpaceEditingTool();
   const editing = useSpaceMediaEditDraft()?.nodeId === nodeId;
   const scope = useSpaceEditor(), controller = useSpaceInputMedia(), tc = useCanvasTranslation(), t = useTranslations("nodeStudio.mediaNodes");
   const node = useSpaceSelector(state => state.nodeById.get(nodeId));
@@ -35,13 +41,12 @@ export function SpaceMediaInputNode({ nodeId }: { nodeId: string }) {
   const zoom = useSpaceSelector(state => node?.kind === "input.image" ? state.viewport.zoom : 1), inputRevision = useSpaceInputRevision(nodeId);
   const { fit } = useSpaceImageFit(nodeId);
   const config = record(node?.config), resultSource = record(config.resultSource), presentation = record(config.presentation);
-  const sourceExecution = useSpaceSelector(state => typeof resultSource.nodeId === "string" ? state.runtimeByNode.get(resultSource.nodeId)?.execution : undefined);
+  const executionState = useSpaceNodeExecutionState(node, runtime);
   const mediaType = node?.kind === "input.audio" ? "audio" : node?.kind === "input.video" ? "video" : "image";
   const assetId = useSpaceResolvedInput(nodeId, inputs => inputs.sourceAssetIds(nodeId, mediaType)[0] ?? null);
   const assetQuery = useMediaAsset(assetId), asset = assetQuery.data;
   const resultInput = typeof resultSource.nodeId === "string";
-  const pending = resultInput && (resultSource.state === "pending" || (sourceExecution?.executionId === resultSource.executionId
-    && ["pending", "processing", "uploading"].includes(sourceExecution?.status ?? "")));
+  const pending = resultInput && executionState.active;
   // A result binding is displayed from its own asset, rather than relayed from
   // the producer's representative output. Ordinary input wires remain authoritative.
   const connected = useSpaceResolvedInput(nodeId, inputs => !resultInput && inputs.isConnected(nodeId, mediaType === "image" ? "reference" : mediaType));
@@ -107,7 +112,7 @@ export function SpaceMediaInputNode({ nodeId }: { nodeId: string }) {
   if (!node || !["input.image", "input.audio", "input.video"].includes(node.kind)) return null;
   const Icon = mediaType === "image" ? ImagePlus : mediaType === "audio" ? FileAudio : Video;
   const clearLabel = tc(mediaType === "image" ? "Remove image" : mediaType === "audio" ? "Remove audio" : "Remove video");
-  const emptyStatus = assetId ? t("loading") : presentation.isOptional === true ? tc("Optional") : null;
+  const emptyStatus = assetQuery.isError ? null : assetId ? t("loading") : presentation.isOptional === true ? tc("Optional") : null;
   return <SpaceNodeFrame nodeId={nodeId} fullBleed contentClassName={styles.content}
     onAspectFit={mediaType === "image" && asset ? aspectFit : undefined}>
     <div ref={body} tabIndex={-1} className={styles.body} data-space-media-input={mediaType} data-connected={connected} data-pending={pending} data-uploading={uploading}
@@ -146,27 +151,17 @@ export function SpaceMediaInputNode({ nodeId }: { nodeId: string }) {
         onClick={event => { event.stopPropagation(); if (controller.clear(nodeId)) body.current?.closest<HTMLElement>("[data-space-node-body]")?.focus({ preventScroll: true }); }}><X /></button>}
       {presentation.isOptional === true && asset && <span className={styles.badge}>{tc("Optional")}</span>}
       {connected && asset && mediaType === "image" && <span className={styles.badge}>{tc("Connected image")}</span>}
-      {pending && <div className={styles.pending}><GenerationPending status={sourceExecution?.executionId === resultSource.executionId ? sourceExecution?.status ?? "processing" : "processing"} />
-        {mediaEdit && typeof resultSource.portId === "string" && isDirectEditPort(resultSource.portId) && <button type="button"
-          className="nodrag nopan absolute bottom-3 rounded-md bg-white/10 px-3 py-1 text-xs text-white hover:bg-white/20"
-          disabled={!writable} onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
-          onClick={() => mediaEdit.cancelResult(nodeId)}>{tc("Cancel")}</button>}
-      </div>}
+      {pending && <SpaceNodePending state={executionState} disabled={!writable}
+        onCancel={() => {
+          if (isToolOutputPort(String(resultSource.portId))) tool?.cancelResult(nodeId);
+          else if (isDirectEditPort(String(resultSource.portId))) mediaEdit?.cancelResult(nodeId);
+          else if (typeof resultSource.nodeId === "string") return scope.view.getState().services.cancelNode?.(resultSource.nodeId);
+        }} />}
       {uploading && <div className={cn(styles.status, "nodrag nopan")} role="status" aria-busy="true">
         <LoaderCircle className={styles.spinner} aria-hidden="true" />{t("uploading")}
         <button type="button" onClick={() => controller.cancel(nodeId)}>{tc("Cancel")}</button>
       </div>}
-      {runtime?.uploadError && <div className={cn(styles.error, "nodrag nopan")} role="alert">{runtime.uploadError}
-        <button type="button" disabled={!canChoose} onClick={() => {
-          if (lastFile.current) uploadFile(lastFile.current);
-          else { pickerExpectation.current = controller.capture(nodeId); if (pickerExpectation.current) fileInput.current?.click(); }
-        }}>{tc("Retry")}</button>
-      </div>}
-      {assetId && assetQuery.isError && <div className={cn(styles.error, "nodrag nopan")} role="alert">{t("loadError")}
-        <button type="button" onClick={() => void assetQuery.refetch()}>{tc("Retry")}</button>
-      </div>}
-      {!pending && resultSource.state === "failed" && <div className={styles.error} role="alert">{t("resultFailed")}</div>}
-      {!pending && resultSource.state === "cancelled" && <div className={styles.status} role="status">{t("resultCancelled")}</div>}
+      {assetId && assetQuery.isError && <SpaceNodeErrorNotice message={t("loadError")} onRetry={() => assetQuery.refetch()} />}
       <MediaAssetPicker key={`${nodeId}:${inputRevision}:${canChoose}`} mediaType={mediaType} selectedAssetId={assetId}
         writable={canChoose} open={pickerOpen} onOpenChange={changeChooserOpen}
         onSelect={chosen => {

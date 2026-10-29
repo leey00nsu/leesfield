@@ -3,7 +3,7 @@ import {
   MoreVertical,
 } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
-import type { ModelCatalogItem } from "@/features/model-management/model/model-catalog";
+import type { ModelCatalogItem, ModelDisplayItem } from "@/features/model-management/model/model-catalog";
 import { cn } from "@/shared/lib/utils";
 import {
   ResourceRowButton,
@@ -19,12 +19,14 @@ import {
 } from "@/shared/model-catalog/modality";
 
 interface ModelCardProps {
-  item: ModelCatalogItem;
+  item: ModelCatalogItem | ModelDisplayItem;
   onEdit?: (key: string) => void;
+  onEditOpen?: (trigger: HTMLElement) => void;
 }
 
-function resolveCatalogModalities(item: ModelCatalogItem) {
+function resolveCatalogModalities(item: ModelCatalogItem | ModelDisplayItem) {
   if (item.modalities) return item.modalities;
+  if (!("meta" in item)) return [];
   if (item.type === "image") {
     return resolveImageModalities({
       maxInputImages: item.meta.maxInputImages,
@@ -46,7 +48,7 @@ function resolveCatalogModalities(item: ModelCatalogItem) {
   });
 }
 
-export function ModelCard({ item, onEdit }: ModelCardProps) {
+export function ModelCard({ item, onEdit, onEditOpen }: ModelCardProps) {
   const ko = useLocale() === "ko";
   const tCard = useTranslations("model.card");
   const modalities = resolveCatalogModalities(item);
@@ -62,7 +64,7 @@ export function ModelCard({ item, onEdit }: ModelCardProps) {
       )}
     >
       <AppModelIdentity identifier={item.key} provider={item.provider} type={item.type} modalities={[tCard(`type.${item.type}`), ...modalities]}
-        name={onEdit ? <ResourceRowButton onClick={()=>onEdit(item.key)} className="text-left">{item.label}</ResourceRowButton> : item.label}
+        name={onEdit ? <ResourceRowButton onClick={event=>{onEditOpen?.(event.currentTarget);onEdit(item.key);}} className="text-left">{item.label}</ResourceRowButton> : item.label}
         badge={item.isDefault ? <Badge variant="secondary">{tCard("default")}</Badge> : undefined}
         audioLabel={item.audioReference ? ko ? "오디오 참조 지원" : "Audio reference supported" : undefined} />
 

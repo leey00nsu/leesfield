@@ -1,3 +1,4 @@
+import { observeErrorToasts, retryToast } from "@/test-utils/toast-recovery";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
@@ -146,6 +147,9 @@ describe("SpaceGenerationNode", () => {
     act(() => view.session.patchRuntime("generation", { execution: execution("active", { mediaType: type, status: "processing", progress: 37 }) }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel operation" }));
     expect(view.cancelNode).toHaveBeenCalledExactlyOnceWith("generation");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(view.cancelNode).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector("[data-space-node-pending][data-editor]")).toBeInTheDocument();
     expect(within(view.container.querySelector<HTMLElement>("[data-space-generation]")!).queryByRole("progressbar")).not.toBeInTheDocument();
     expect(view.container.querySelector('[data-space-node]')).toHaveAttribute("data-executing", "true");
   });
@@ -217,7 +221,8 @@ describe("SpaceGenerationNode", () => {
     const runtime: SpaceNodeRuntime & { repeatProgress: typeof repeat } = { execution: execution("repeat", { status: "processing", progress: 25 }), repeatProgress: repeat };
     mocks.executions = [execution("success", { outputAssetIds: ["older"] }), execution("failed", { status: "failed", outputAssetIds: [], errorCode: "PRIVATE_PROVIDER_DETAIL" })];
     const view = mount(generation("image", { selectedOutputAssetId: "older", config: { modelKey: "image-model", prompt: "Saved", parameters: {}, repeatCount: 4 } }), { runtime });
-    expect(screen.getByText("3/4 runs · 2 succeeded · 1 failed · generating")).toBeInTheDocument();
+    expect(screen.queryByText("3/4 runs · 2 succeeded · 1 failed · generating")).not.toBeInTheDocument();
+    expect(view.container.querySelector("[data-space-node-pending]")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cinema" })).toBeDisabled();
     expect(screen.queryByText("PRIVATE_PROVIDER_DETAIL")).not.toBeInTheDocument();
     expect(view.session.getDocument().nodes[0].selectedOutputAssetId).toBe("older");
@@ -238,8 +243,7 @@ describe("SpaceGenerationNode", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     mocks.executions = [{ ...current, status: "failed", errorCode: "PRIVATE_PROVIDER_ERROR" }];
     view.refresh();
-    expect(screen.getByRole("alert")).toHaveTextContent("Failed");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("PRIVATE_PROVIDER_ERROR");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
@@ -270,13 +274,15 @@ describe("SpaceGenerationNode", () => {
     expect(view.runNode).not.toHaveBeenCalled();
   });
 
-  it("enables history only after persistence and retries history read errors", () => {
+  it("enables history only after persistence and retries history read errors", async () => {
     mocks.historyError = true;
     const view = mount(generation(), { persisted: false });
     expect(mocks.historyQuery).toHaveBeenLastCalledWith("space", "generation", false);
-    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
+    await retryToast();
     expect(mocks.retry).toHaveBeenCalledOnce();
     act(() => view.session.ack({ version: 2, persistedNodeIds: ["generation"] }));
     expect(mocks.historyQuery).toHaveBeenLastCalledWith("space", "generation", true);
   });
 });
+
+beforeEach(observeErrorToasts);

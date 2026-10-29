@@ -1,3 +1,4 @@
+import { isToolOperation } from "@/shared/editing-tools/tool-operation-contract";
 import { Prisma, type QueueJob } from "@prisma/client";
 import { z } from "zod";
 import type { ConsoleCapabilities, ConsoleCapability } from "@/shared/api/job-queue-console-contract";
@@ -60,6 +61,7 @@ export async function validateQueueRedriveReadTx(tx:ConsoleReadTx,job:QueueJob,n
       FROM "MediaOperation" WHERE id=${job.sourceId}`);
     if(!source||source.status!=="failed"||!source.graphNodeId||!source.graphId)fail("QUEUE_REDRIVE_SOURCE_MISSING");
     assertOwner(job,source.ownerEmail);
+    if (isToolOperation(source.type)) fail("QUEUE_TOOL_REDRIVE_UNSUPPORTED");
     if(!source.parameters||!validateNodeConfig(source.type,source.configVersion,{parameters:source.parameters}).supported)fail("QUEUE_REDRIVE_SNAPSHOT_INVALID");
     await checkNode(tx,source.ownerEmail,source.graphNodeId,source.type,source.configVersion);
     const refs=boundedRefs(await tx.mediaOperationInput.findMany({where:{operationId:job.sourceId},select:{assetId:true},take:maxRefs+1}));

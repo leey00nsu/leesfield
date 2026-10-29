@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db/prisma";
 import { postgresIntegrationEnabled } from "@/test-utils/postgres-integration";
 import { expireFixtureQueueAttempt } from "@/test-utils/job-queue-postgres";
@@ -59,6 +59,16 @@ describe.skipIf(!postgresIntegrationEnabled)("shared runner execution and recove
     await expect.poll(async () => (await prisma.queueJob.findUniqueOrThrow({ where: { id: job.id } })).status, { timeout: 4000 }).toBe("succeeded");
     expect(calls).toBe(1);
   });
+  it("re-arms a stale started runner after its polling timer disappeared", async () => {
+    const interval=vi.spyOn(globalThis,"setInterval");
+    const r=runner();r.start();await r.drain();
+    const handle=interval.mock.results[0].value;clearInterval(handle);interval.mockRestore();
+    const last=r.getState().lastHeartbeatAt!;const clock=vi.spyOn(Date,"now").mockReturnValue(last+61_000);
+    try{r.start();}finally{clock.mockRestore();}
+    await r.drain();const job=await register();
+    await expect.poll(async()=>(await prisma.queueJob.findUniqueOrThrow({where:{id:job.id}})).status,{timeout:4000}).toBe("succeeded");
+  });
+
   it("aborts at the drain deadline and cannot commit a late result with a still-valid lease", async () => {
     let started = false;
     let settled = false;

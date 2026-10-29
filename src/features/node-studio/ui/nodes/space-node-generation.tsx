@@ -1,10 +1,12 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { useId, type ComponentProps } from "react";
+import { AppButton } from "@/shared/ui/app-button";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCanvasTranslation } from "@/shared/i18n/use-canvas-translation";
-import { AppButton } from "@/shared/ui/app-button";
 import { useNodeExecutions } from "../../hook/use-node-executions";
 import { useSpacePreferences } from "../../hook/use-space-preferences";
 import { useNodeAuthoring } from "../../model/node-authoring-context";
@@ -14,6 +16,8 @@ import { useSpaceEditor, useSpaceResolvedInput, useSpaceSelector, useSpaceViewSe
 import { GenerationNodeParameterControls } from "./generation-node-parameter-controls";
 import { SpaceGenerationPrompt } from "./space-generation-prompt";
 import { SpaceNodeFrame } from "./space-node-frame";
+import { SpaceNodePending } from "./space-node-pending";
+import { useSpaceNodeExecutionState } from "./space-node-execution-status";
 import styles from "./space-node-generation.module.css";
 
 type RepeatProgress = NonNullable<ComponentProps<typeof SpaceGenerationPrompt>["progress"]>;
@@ -40,6 +44,7 @@ export function SpaceGenerationNode({ nodeId }: { nodeId: string }) {
   const disposed = useSpaceSelector(state => state.disposed);
   const writable = useSpaceSelector(state => state.writable);
   const runtime = useSpaceSelector(state => state.runtimeByNode.get(nodeId)) as GenerationRuntime | undefined;
+  const executionState = useSpaceNodeExecutionState(node, runtime);
   const catalog = useSpaceViewSelector(state => state.catalog), expanded = useSpaceViewSelector(state => state.expandedNodeIds.has(nodeId));
   const modality = node?.kind === "generate.audio" ? "audio" : node?.kind === "generate.video" ? "video" : "image";
   const validKind = node?.kind === "generate.image" || node?.kind === "generate.audio" || node?.kind === "generate.video";
@@ -69,11 +74,9 @@ export function SpaceGenerationNode({ nodeId }: { nodeId: string }) {
       {/* Automatic result Inputs own generated media. Keep previews and history carousels out of this body. */}
       <SpaceGenerationPrompt nodeId={nodeId} config={config} modality={modality}
         connected={connection.connected} connectedValue={connection.text} progress={modality === "image" ? runtime?.repeatProgress : undefined} />
-      {history.isError && <div role="alert" className={`${styles.feedback} nodrag nopan`}><span>{t("execution.loadError")}</span>
-        <AppButton type="button" variant="ghost" size="sm" onClick={() => { void history.refetch(); }}>{t("actions.retry")}</AppButton></div>}
-      {execution?.status === "failed" && <div className={styles.feedback} role="alert">
-        <span>{t("execution.status.failed")}</span>
-      </div>}
+      {history.isError && <SpaceNodeErrorNotice message={t("execution.loadError")} onRetry={() => history.refetch()} />}
+      {(execution ? activeStatuses.has(execution.status) || runtime?.repeatProgress?.running : executionState.active) && <SpaceNodePending editor state={{ ...executionState, execution: execution ?? executionState.execution }} disabled={!writable}
+        onCancel={() => scope.view.getState().services.cancelNode?.(nodeId)} />}
     </div>
   </SpaceNodeFrame>;
 }

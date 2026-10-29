@@ -70,4 +70,16 @@ describe("ModelList", () => {
     expect(row).toHaveAttribute("data-default", "true");
     expect(screen.getByText("기본")).toBeInTheDocument();
   });
+  it.each([
+    { type: "image", modality: "I2I", icon: "image", label: "배경 제거" },
+    { type: "audio", modality: "A2A", icon: "audio-lines", label: "보컬 분리" },
+    { type: "text", modality: "A2T", icon: "file-text", label: "전사" },
+  ] as const)("shares the full row surface for a $type editing result", ({ type, modality, icon, label }) => {
+    const { container } = renderWithIntl(<ModelList items={[{ key: "tool", label, provider: "modal_comfyui", type, modalities: [modality], isActive: true, isDefault: true }]} />);
+    expect(screen.getByText(modality)).toBeInTheDocument();
+    expect(screen.getByText("활성")).toBeInTheDocument();
+    expect(screen.getByText("기본")).toBeInTheDocument();
+    expect(container.querySelector("[data-model-type-icon] .lucide-" + icon)).toBeTruthy();
+    expect(container.querySelector("[data-model-row] .lucide-circle")).toHaveClass("text-success-foreground");
+  });
 });

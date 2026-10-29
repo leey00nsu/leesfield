@@ -1,5 +1,7 @@
 "use client";
 
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+
 import { AppMediaPreviewLoading } from "@/shared/ui/app-media-preview-loading";
 import { AppPreviewImage } from "@/shared/ui/app-preview-image";
 import { Pause, Play } from "lucide-react";
@@ -127,6 +129,6 @@ export function VideoFrameEditor({ source, active = false, writable, frame, fram
           {!filmstrip.images.length && !["queued","loading"].includes(filmstrip.status) && <span className="m-auto text-[10px] text-neutral-500">{tc("Video")}</span>}</div>
       </div>
     </div>
-    {error && <p role="alert" className="text-[10px] text-red-200">{tc("Could not play the video. Try again.")}</p>}
+    {error && <SpaceNodeErrorNotice message={tc("Could not play the video. Try again.")} />}
   </div>;
 }

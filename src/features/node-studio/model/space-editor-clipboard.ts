@@ -1,6 +1,7 @@
 import type { CanonicalJsonValue } from "@/shared/generation-graph/canonical-graph";
 import { isUnavailableEditNodeKind } from "@/shared/generation-graph/node-availability";
 import { validateNodeConfig } from "@/shared/generation-graph/node-registry";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 
 import {
   SpaceEditorCommandError,
@@ -48,7 +49,9 @@ export function remapSpaceEditorClipboardConfig(
   }
   const result = object(config.resultSource);
   if (result && typeof result.nodeId === "string") {
-    config.resultSource = { ...result, nodeId: ids.nodes.get(result.nodeId) ?? result.nodeId };
+    const toolResult = typeof result.portId === "string" && isToolOutputPort(result.portId);
+    config.resultSource = { ...result, nodeId: ids.nodes.get(result.nodeId) ?? result.nodeId,
+      ...(toolResult ? { executionId: null, state: result.state === "completed" ? "completed" : "cancelled" } : {}) };
   }
   if (kind === "output.gallery" && Array.isArray(config.resultItems)) {
     config.resultItems = config.resultItems.map((value) => {

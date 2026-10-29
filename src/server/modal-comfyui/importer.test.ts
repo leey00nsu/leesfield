@@ -31,6 +31,14 @@ describe("Modal managed workflow contract (external API 1.3.0)",()=>{
   Object.assign(raw.input_schema.properties.prompt!,{pattern:".*"});
   expect(()=>modalInputContract(raw)).not.toThrow();
  });
+ it("accepts legacy generation snapshots but rejects explicit editing capability",()=>{
+  const legacy=buildModalModelDraft(workflows[0]);
+  expect(modalConfigSchema.safeParse(legacy.providerConfig).success).toBe(true);
+  const declared=buildModalModelDraft({...workflows[0],capability:null});
+  expect(modalConfigSchema.safeParse(declared.providerConfig).success).toBe(true);
+  expect(()=>buildModalModelDraft({...workflows[0],capability:"background_removal"})).toThrow();
+  expect(modalConfigSchema.safeParse({...legacy.providerConfig,workflow:{...workflows[0],capability:"background_removal"}}).success).toBe(false);
+ });
  it("preserves required file, namespace, integer precision and schema bounds",()=>{
   const raw=workflows.find(w=>w.id==="krea2-identity-edit")!;
   const contract=modalInputContract(raw);

@@ -1,9 +1,24 @@
 import type { GraphDraft } from "../hook/use-graph-autosave";
-import type { NodeExecutionDto } from "./node-execution-types";
+import type { NodeExecutionDto, NodeExecutionStatus } from "./node-execution-types";
+import type { SpaceNodeRuntime } from "./space-editor-types";
+import { isDirectEditPort } from "@/shared/media-assets/direct-media-edit";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 import { findNodeDefinition, supportsVideoCaptureOutput, videoCaptureOutputPortId, type GeneratedResultGalleryItem, type PortDefinition, type ResultSourceSnapshot } from "@/shared/generation-graph/node-registry";
 import { activeMediaOutputPorts, mediaOutputPorts } from "@/shared/generation-graph/media-output";
 
 export type ResultSource = ResultSourceSnapshot;
+/** Operations execute on their result; generation executes on its producer. */
+export function resultExecutionOwner(nodeId: string, source: ResultSource) {
+  return isDirectEditPort(source.portId) || isToolOutputPort(source.portId) ? nodeId : source.nodeId;
+}
+export function matchingResultExecution(nodeId: string, source: ResultSource, runtimes: ReadonlyMap<string, SpaceNodeRuntime>) {
+  const owner = resultExecutionOwner(nodeId, source), execution = runtimes.get(owner)?.execution;
+  return source.executionId && execution?.executionId === source.executionId && execution.graphNodeId === owner ? execution : undefined;
+}
+export function boundResultStatus(source: ResultSource, execution?: NodeExecutionDto): NodeExecutionStatus | undefined {
+  return ["completed", "failed", "cancelled"].includes(source.state) ? source.state
+    : execution?.status ?? (source.state === "pending" ? "pending" : undefined);
+}
 type ResultSlot = { portId: string; type: "image" | "video" | "audio"; index: number };
 type ResultExecution = Pick<NodeExecutionDto, "executionId" | "status" | "outputAssetIds" | "outputBindings">;
 function record(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }

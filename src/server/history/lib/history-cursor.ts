@@ -1,7 +1,7 @@
 import type { GenerationHistoryItem } from "@/entities/generation/model/types";
 export type HistoryCursor = { v: 1; at: string; rank: number; id: string; scope: string };
 export class InvalidHistoryCursor extends Error {}
-export function historyRank(item: Pick<GenerationHistoryItem, "origin" | "type">) { return item.origin === "edit" ? 3 : ({ image: 0, video: 1, audio: 2, assistant: 4 })[item.type]; }
+export function historyRank(item: Pick<GenerationHistoryItem, "origin" | "type">) { return item.origin === "edit" ? 3 : ({ image: 0, video: 1, audio: 2, text: 3, assistant: 4 })[item.type]; }
 export function decodeHistoryCursor(raw: string | null, scope: string): HistoryCursor | null {
   if (!raw) return null;
   try {

@@ -5,6 +5,19 @@ const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
 const setup=()=>{vi.stubEnv("MODAL_COMFY_URL","https://example.modal.run");vi.stubEnv("MODAL_COMFY_API_KEY","private-token");};
 describe("Modal authenticated transport",()=>{
+ it("accepts empty UTF-8 text but rejects invalid bytes and MIME",async()=>{
+  setup();const fetch=vi.fn(async()=>new Response("",{headers:{"content-type":"text/plain"}}));vi.stubGlobal("fetch",fetch);
+  expect((await createModalClient().download("job","text","text",81920)).buffer).toHaveLength(0);
+  fetch.mockImplementation(async()=>new Response(new Uint8Array([255]),{headers:{"content-type":"text/plain"}}));
+  await expect(createModalClient().download("job","text","text",81920)).rejects.toThrow("MODAL_OUTPUT_TEXT_INVALID");
+  fetch.mockImplementation(async()=>new Response("hello",{headers:{"content-type":"text/html"}}));
+  await expect(createModalClient().download("job","text","text",81920)).rejects.toThrow("MODAL_OUTPUT_MEDIA");
+ });
+ it("normalizes a WAV MIME alias after verifying the actual audio bytes",async()=>{
+  setup();const wav=Buffer.alloc(48);wav.write("RIFF");wav.writeUInt32LE(40,4);wav.write("WAVE",8);wav.write("fmt ",12);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(48000,24);wav.writeUInt32LE(96000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(4,40);
+  vi.stubGlobal("fetch",vi.fn(async()=>new Response(wav,{headers:{"content-type":"audio/x-wav"}})));
+  expect((await createModalClient().download("job","vocals","audio",1024)).contentType).toBe("audio/wav");
+ });
  it("allows cold-start upload time while respecting the total deadline",async()=>{
   setup();
   const timeout=vi.spyOn(AbortSignal,"timeout");

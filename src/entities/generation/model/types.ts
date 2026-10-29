@@ -1,5 +1,5 @@
 import type { ImageVariants } from "@/shared/media-assets/image-variants";
-export type GenerationHistoryType = "image" | "video" | "audio" | "assistant" | "all";
+export type GenerationHistoryType = "image" | "video" | "audio" | "text" | "assistant" | "all";
 export type GenerationHistorySort = "date_desc" | "date_asc";
 export type GenerationHistoryStatus =
   | "pending"
@@ -16,7 +16,7 @@ export interface GenerationHistoryItem {
   inputText?: string | null;
   imageVariants?: ImageVariants | null;
   id: string;
-  type: "image" | "video" | "audio" | "assistant";
+  type: "image" | "video" | "audio" | "text" | "assistant";
   origin?: "generation" | "edit";
   assetId?: string | null;
   graphId?: string | null;

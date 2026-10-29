@@ -10,7 +10,7 @@ export async function setHistoryVisibility(ownerEmail: string, historyId: string
   return prisma.$transaction(async (tx) => {
     const where = { ownerEmail, requestId: historyId };
     const record = origin === "edit"
-      ? await tx.mediaOperation.findFirst({ where: { ownerEmail, id: historyId, outputs: { some: { type } } }, select: { id: true, status: true, updatedAt: true } })
+      ? await tx.mediaOperation.findFirst({ where: { ownerEmail, id: historyId, ...(type === "text" ? { type: "tool.transcription" } : { outputs: { some: { type } } }) }, select: { id: true, status: true, updatedAt: true } })
       : type === "image" ? await tx.imageGeneration.findFirst({ where, select: { id: true, status: true, updatedAt: true } })
       : type === "video" ? await tx.videoGeneration.findFirst({ where, select: { id: true, status: true, updatedAt: true } })
       : await tx.audioGeneration.findFirst({ where, select: { id: true, status: true, updatedAt: true } });

@@ -1,6 +1,7 @@
 import { mediaAssetService } from "@/server/media-assets/media-asset-service";
 import { mediaAssetIdsForPort, mediaOutputPorts } from "@/shared/generation-graph/media-output";
 import { isDirectEditPort } from "@/shared/media-assets/direct-media-edit";
+import { isToolOutputPort } from "@/shared/editing-tools/tool-operation-contract";
 import {
   NodeExecutionConfigError,
   NodeExecutionInputResolutionError,
@@ -66,7 +67,7 @@ async function resolveSourceAssetIds(
   targetValueShape: "single" | "ordered-list",
   visited: Set<string> = new Set(),
 ): Promise<string[]> {
-  if (sourcePortId === videoCaptureOutputPortId || isDirectEditPort(sourcePortId)) return [];
+  if (sourcePortId === videoCaptureOutputPortId || isDirectEditPort(sourcePortId) || isToolOutputPort(sourcePortId)) return [];
   const passThroughPort = inputPassThroughPort(sourceKind);
   if (passThroughPort && (edge.sourceNode.config as { resultSource?: unknown } | null)?.resultSource) {
     const assetId = configuredInputAssetId(edge.sourceNode);

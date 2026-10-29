@@ -2,7 +2,8 @@ import type { BinaryMediaOutput } from "@/server/media-assets/binary-media-outpu
 import { logSafeError } from "@/server/observability/request-observability";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { modalConfigSchema, modalInputContract, modalExecutionLimits } from "@/shared/model-catalog/modal-comfyui-contract";
+import { modalConfigSchema, modalManagedConfigSchema, modalManagedInputContract, modalExecutionLimits, type ModalManagedConfig } from "@/shared/model-catalog/modal-comfyui-contract";
+import { TOOL_TEXT_MAX_BYTES } from "@/shared/editing-tools/tool-contract";
 import { gradioInputValues } from "@/shared/model-catalog/gradio-contract";
 import { gradioSchemaValidator } from "@/shared/model-catalog/gradio-json-schema";
 import { GENERATION_OUTPUT_LIMITS, GENERATION_OUTPUT_MAX_TOTAL_BYTES } from "@/server/http/bounded-io";
@@ -13,7 +14,7 @@ import { modalInputUploadBudget } from "./input-upload-policy";
 const jobSchema=z.object({id:z.string().regex(/^[a-zA-Z0-9_-]+$/).max(128),status:z.enum(["pending","in_progress","completed","failed","cancelled"]),error:z.string().optional()});
 const assetsSchema=z.object({
  job_id:z.string(),
- assets:z.array(z.object({output_key:z.enum(["images","video","gifs","audio"]),id:z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),asset_id:z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),media_type:z.enum(["image","video","audio"]).optional(),role:z.enum(["result","preview"]).optional()})),
+ assets:z.array(z.object({output_key:z.enum(["images","video","gifs","audio","files"]),id:z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),asset_id:z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),media_type:z.enum(["image","video","audio","text"]).optional(),role:z.enum(["result","preview"]).optional(),output_name:z.string().max(128).optional(),node_id:z.string().max(128).optional()})),
  pagination:z.object({has_more:z.literal(false)}),
 });
 function responseContract<T>(schema:z.ZodType<T>, value:unknown, stage:string):T {
@@ -28,20 +29,32 @@ function stable(value:unknown):unknown {
  if(value && typeof value==="object") return Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,stable(v)]));
  return value;
 }
+type ModalExecutionDependencies={client?:ModalClient;sleep?:(ms:number)=>Promise<void>;now?:()=>number;random?:()=>number;signal?:AbortSignal};
 export async function executeModalWorkflow(
  configInput:unknown,payload:{prompt?:string;dynamicParams?:Record<string,unknown>},requestId:string,
+ repository:ModalJobRepository,dependencies:ModalExecutionDependencies={},
+) {
+ const result=await executeModalJob(configInput,payload,requestId,repository,{...dependencies,generationOnly:true});
+ return {jobId:result.jobId,outputs:result.outputs.map(({buffer,contentType}):BinaryMediaOutput=>({buffer,contentType}))};
+}
+export async function executeModalJob(
+ configInput:unknown,payload:{prompt?:string;dynamicParams?:Record<string,unknown>},requestId:string,
  repository:ModalJobRepository,
- dependencies:{client?:ModalClient;sleep?:(ms:number)=>Promise<void>;now?:()=>number;random?:()=>number}={},
+ dependencies:ModalExecutionDependencies&{generationOnly?:boolean;outputNames?:readonly string[]}={},
 ) {
  const previous=await repository.find?.(requestId);
  const frozen=(previous?.submission as ModalSubmission|null)?.execution;
- const config=modalConfigSchema.parse(frozen?.config??configInput);
- const contract=modalInputContract(config.workflow);
+ const config:ModalManagedConfig=dependencies.generationOnly?modalConfigSchema.parse(frozen?.config??configInput):modalManagedConfigSchema.parse(frozen?.config??configInput);
+ const selectedNames=dependencies.outputNames;
+ if(selectedNames && (!selectedNames.length || new Set(selectedNames).size!==selectedNames.length || selectedNames.some(name=>
+  !Object.values(config.workflow.outputs??{}).some(output=>output.role==="result"&&output.output_name===name))))throw new ModalApiError("MODAL_OUTPUT_SELECTION_INVALID");
+ const contract=modalManagedInputContract(config.workflow);
  const values=frozen?.values??gradioInputValues(contract,payload);
  const limits=modalExecutionLimits(config);
- const mediaOutputLimit=GENERATION_OUTPUT_LIMITS[config.workflow.category];
+ const outputMedia=config.workflow.output_media[0];
+ const mediaOutputLimit=outputMedia==="text"?TOOL_TEXT_MAX_BYTES:GENERATION_OUTPUT_LIMITS[outputMedia];
  const totalOutputLimit=Math.min(limits.max_output_bytes,GENERATION_OUTPUT_MAX_TOTAL_BYTES);
- const client=dependencies.client??createModalClient(config.timeout_ms,{...limits,max_input_bytes:modalInputUploadBudget(config)});
+ const client=dependencies.client??createModalClient(config.timeout_ms,{...limits,max_input_bytes:modalInputUploadBudget(config)},dependencies.signal);
  const now=dependencies.now??Date.now;
  const sleep=dependencies.sleep??(ms=>new Promise(resolve=>setTimeout(resolve,ms)));
  const random=dependencies.random??Math.random;
@@ -56,7 +69,7 @@ export async function executeModalWorkflow(
  let submitAttempted=false;
  let completed=false;
  let submission=record.submission as ModalSubmission|null;
- const remaining=()=>{if(now()>=deadline) throw new ModalApiError("MODAL_TIMEOUT");};
+ const remaining=()=>{if(dependencies.signal?.aborted)throw new ModalApiError("MODAL_ABORTED");if(now()>=deadline) throw new ModalApiError("MODAL_TIMEOUT");};
  async function retry<T>(fn:()=>Promise<T>):Promise<T> {
   for(let attempt=0;;attempt++) {
    remaining();
@@ -136,23 +149,27 @@ export async function executeModalWorkflow(
   }
   if(assets.job_id!==jobId) throw new ModalApiError("MODAL_JOB_MISMATCH");
   if(assets.assets.length>limits.max_assets)throw new ModalApiError("MODAL_OUTPUT_COUNT_LIMIT");
-  const outputs:BinaryMediaOutput[]=[];
+  const required=selectedNames??config.workflow.required_outputs??[];
+  if(required.some(name=>assets.assets.filter(asset=>asset.role!=="preview"&&asset.output_name===name).length!==1))throw new ModalApiError("MODAL_REQUIRED_OUTPUT_INVALID");
+  const outputs:Array<BinaryMediaOutput&{outputName?:string;nodeId?:string;mediaType:typeof outputMedia}>=[];
   let bytes=0;
   for(const [index,asset] of assets.assets.entries()) {
    remaining();
    if(asset.role==="preview")continue;
-   if(asset.media_type && asset.media_type!==config.workflow.category)throw new ModalApiError("MODAL_OUTPUT_MEDIA");
+   if(selectedNames && !selectedNames.includes(asset.output_name??""))continue;
+   if(asset.media_type && asset.media_type!==outputMedia)throw new ModalApiError("MODAL_OUTPUT_MEDIA");
    // ComfyUI video nodes can publish MP4 in their "images" or "gifs" collection.
    // This key is not a MIME type; download validates the actual bytes and header.
-   const compatibleKey = asset.output_key === "images" ||
-    (config.workflow.category === "video" && ["video","gifs"].includes(asset.output_key));
+   const compatibleKey = (outputMedia==="image"||outputMedia==="video")&&asset.output_key === "images" ||
+    (outputMedia === "video" && ["video","gifs"].includes(asset.output_key)) ||
+    outputMedia==="audio"&&asset.output_key==="audio" || outputMedia==="text"&&asset.output_key==="files";
    if (!compatibleKey) throw new ModalApiError("MODAL_OUTPUT_MEDIA");
   let result:Awaited<ReturnType<ModalClient["download"]>>;
   for(;;) {
    try {
      if(bytes>=totalOutputLimit) throw new ModalApiError("MODAL_OUTPUT_TOO_LARGE");
      phase="result.download";
-     result=await retry(()=>client.download(jobId!,asset.asset_id??asset.id??index,config.workflow.category,Math.min(mediaOutputLimit,totalOutputLimit-bytes)));
+     result=await retry(()=>client.download(jobId!,asset.asset_id??asset.id??index,outputMedia,Math.min(mediaOutputLimit,totalOutputLimit-bytes)));
      break;
     } catch(error) {
      if(!(error instanceof ModalApiError)) throw new ModalApiError("MODAL_DOWNLOAD_FAILED",false,{cause:error});
@@ -161,7 +178,7 @@ export async function executeModalWorkflow(
     }
    }
    if(result.bytes>mediaOutputLimit || bytes+result.bytes>totalOutputLimit)throw new ModalApiError("MODAL_OUTPUT_TOO_LARGE");
-   outputs.push({buffer:result.buffer,contentType:result.contentType});bytes+=result.bytes;
+   outputs.push({buffer:result.buffer,contentType:result.contentType,outputName:asset.output_name,nodeId:asset.node_id,mediaType:outputMedia});bytes+=result.bytes;
   }
   if(!outputs.length)throw new ModalApiError("MODAL_OUTPUT_EMPTY");
   return {outputs,jobId};
@@ -171,9 +188,20 @@ export async function executeModalWorkflow(
   if(!jobId && submitAttempted && submission) {
    try {jobId=jobSchema.parse(await submit()).id;await repository.save(requestId,record.lease,{jobId});} catch {}
   }
+  let stopped=completed||!submitAttempted&&!jobId;
   if(jobId && !completed && !(error instanceof ModalApiError && ["MODAL_JOB_FAILED","MODAL_JOB_CANCELLED"].includes(error.code))) {
-   try {await client.json("/api/jobs/"+jobId,{method:"DELETE"});} catch(cancelError) {logSafeError("modal.cancel.failed",cancelError,{requestId,jobId,provider:"modal_comfyui",phase:"job.cancel"});throw new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED",false,{cause:error});}
+   try {
+    const cancellation=dependencies.client??createModalClient(30_000,limits);
+    await cancellation.json("/api/jobs/"+jobId,{method:"DELETE"});
+    if(dependencies.generationOnly)stopped=true;
+    else {
+     const status=jobSchema.parse(await cancellation.json("/api/jobs/"+jobId));
+     stopped=status.id===jobId&&["failed","cancelled","completed"].includes(status.status);
+     if(!stopped)throw new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED");
+    }
+   } catch(cancelError) {logSafeError("modal.cancel.failed",cancelError,{requestId,jobId,provider:"modal_comfyui",phase:"job.cancel"});const failure=new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED",false,{cause:error});failure.remoteStopped=false;throw failure;}
   }
+  if(error instanceof ModalApiError)error.remoteStopped=stopped;
   throw error;
  } finally {await repository.release(requestId,record.lease);}
 }

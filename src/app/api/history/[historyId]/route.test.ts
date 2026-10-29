@@ -127,6 +127,18 @@ it("deletes an edit record after deleting its stored files",async()=>{
  expect((await DELETE(new Request("http://localhost/api/history/operation-1?type=image&origin=edit"),context)).status).toBe(204);
  expect(mocks.find).toHaveBeenCalledWith(expect.objectContaining({where:{id:"request-1",ownerEmail:"owner@example.com",outputs:{some:{type:"image"}}}}));
 });
+it("previews the named foreground before mask and retains both files for deletion", async () => {
+  const output = (id: string) => ({ id, type: "image", status: "completed", storageUrl: "https://storage.example/" + id + ".png", legacyUrl: null });
+  mocks.find.mockResolvedValue({ id: "background", type: "tool.background_removal", status: "completed", configVersion: 1, parameters: {},
+    graphId: "space", graphNodeId: "result", createdAt: new Date(0), updatedAt: new Date(1000), finishedAt: new Date(1000), inputs: [],
+    outputs: [output("mask"), output("foreground")], outputBindings: [{ portId: "tool_mask", assetId: "mask" }, { portId: "tool_foreground", assetId: "foreground" }],
+  });
+  const response = await GET(new Request("http://localhost/api/history/background?type=image&origin=edit&view=item"), context);
+  expect(await response.json()).toMatchObject({ item: { assetId: "foreground", resultUrl: "https://storage.example/foreground.png" } });
+  mocks.remove.mockResolvedValue({ count: 1 });
+  expect((await DELETE(new Request("http://localhost/api/history/background?type=image&origin=edit"), context)).status).toBe(204);
+  expect(mocks.files).toHaveBeenCalledWith("owner@example.com", [expect.objectContaining({ id: "foreground" }), expect.objectContaining({ id: "mask" })]);
+});
 
 it("keeps history when file deletion fails",async()=>{mocks.find.mockResolvedValue({id:"r",status:"completed",images:[{id:"i",url:"https://storage.example/a"}]});mocks.files.mockRejectedValueOnce(new Error("storage down"));expect((await DELETE(new Request("http://localhost/api/history/request-1?type=image"),context)).status).toBe(502);expect(mocks.remove).not.toHaveBeenCalled();});
 

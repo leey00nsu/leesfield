@@ -69,7 +69,7 @@ function Fixture() {
     </div>
   </SpacePreferencesContext.Provider></QueryClientProvider>;
 }
-const meta = { title: "Spaces/Native generation", component: Fixture, parameters: { layout: "fullscreen" } } satisfies Meta<typeof Fixture>;
+const meta = { title: "Spaces/Native generation", component: Fixture, parameters: { layout: "fullscreen", nextjs: { appDirectory: false } } } satisfies Meta<typeof Fixture>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Authoring: Story = {};

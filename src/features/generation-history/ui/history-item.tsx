@@ -111,10 +111,10 @@ export function HistoryItem({
       )}
     >
       <div className="relative aspect-square w-full overflow-hidden bg-[#090b0d]">
-        {isAudio||item.type==="assistant" ? (
+        {isAudio||item.type==="assistant"||item.type==="text" ? (
             <div className="absolute inset-0 flex min-h-0 flex-col items-center justify-center gap-4 overflow-hidden bg-card p-6">
-              {item.type==="assistant"?<Sparkles className="h-8 w-8 shrink-0 text-primary"/>:<AudioLines className="h-8 w-8 shrink-0 text-primary"/>}
-              <p className="line-clamp-4 max-w-full break-words text-center text-sm leading-6 text-foreground">{item.type==="assistant"?item.outputText||item.prompt:item.prompt}</p>
+              {(item.type==="assistant"||item.type==="text")?<Sparkles className="h-8 w-8 shrink-0 text-primary"/>:<AudioLines className="h-8 w-8 shrink-0 text-primary"/>}
+              <p className="line-clamp-4 max-w-full break-words text-center text-sm leading-6 text-foreground">{(item.type==="assistant"||item.type==="text")?item.outputText??item.prompt:item.prompt}</p>
             </div>
           ) : previewUrl ? (
             <HistoryMedia key={candidates.join("|")} urls={candidates} type={item.type === "video" ? "video" : "image"} alt={tHistory("previewAlt")} autoplay={autoplay} fit={fit} onDuration={seconds => setDurationState({ source, seconds })} />

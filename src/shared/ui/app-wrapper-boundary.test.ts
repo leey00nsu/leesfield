@@ -216,10 +216,10 @@ describe("app-* design wrapper boundaries", () => {
       join(sourceRoot, "features/api-key-management/ui/api-key-edit-modal.tsx"),
       "utf8",
     );
-    const modelScreen = readFileSync(
+    const modelDialog = readFileSync(
       join(
         sourceRoot,
-        "screens/model-management/ui/model-management-screen.tsx",
+        "features/model-management/ui/model-registration-dialog.tsx",
       ),
       "utf8",
     );
@@ -232,10 +232,10 @@ describe("app-* design wrapper boundaries", () => {
     expect(apiKeyModal).not.toContain("hover:bg-white/6");
     expect(apiKeyModal).not.toContain("hover:bg-primary");
 
-    expect(modelScreen).toContain("AppDialogActionButton");
-    expect(modelScreen).toContain("AppDialogCancelButton");
-    expect(modelScreen).toContain("AppDialogDangerButton");
-    expect(modelScreen).toContain("AppDialogHeading");
+    expect(modelDialog).toContain("AppDialogActionButton");
+    expect(modelDialog).toContain("AppDialogCancelButton");
+    expect(modelDialog).toContain("AppDialogDangerButton");
+    expect(modelDialog).toContain("AppDialogHeading");
   });
 
   it("keeps repeated form and action surfaces behind app wrapper variants", () => {
@@ -302,6 +302,11 @@ describe("app-* design wrapper boundaries", () => {
       ),
       "utf8",
     );
+    const modelDialog = readFileSync(
+      join(sourceRoot, "features/model-management/ui/model-registration-dialog.tsx"),
+      "utf8",
+    );
+    const modelSurfaces = modelScreen + modelDialog;
     const forbiddenImports = [
       "@/shared/ui/button",
       "@/shared/ui/dialog",
@@ -330,12 +335,13 @@ describe("app-* design wrapper boundaries", () => {
     ];
 
     expect(
-      forbiddenImports.filter((value) => modelScreen.includes(value)),
+      forbiddenImports.filter((value) => modelSurfaces.includes(value)),
     ).toEqual([]);
-    expect(forbiddenJsx.filter((value) => modelScreen.includes(value))).toEqual(
+    expect(forbiddenJsx.filter((value) => modelSurfaces.includes(value))).toEqual(
       [],
     );
-    expect(modelScreen).toContain("@/shared/ui/app-dialog");
+    expect(modelScreen).toContain("ModelRegistrationDialog");
+    expect(modelDialog).toContain("@/shared/ui/app-dialog");
     expect(modelScreen).toContain("@/shared/ui/app-confirm-dialog");
     expect(modelScreen).toContain("@/shared/ui/app-input");
     expect(modelScreen).toContain("@/shared/ui/app-form-control");

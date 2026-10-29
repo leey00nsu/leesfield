@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { observeErrorToasts, retryToast } from "@/test-utils/toast-recovery";
+import { waitFor, act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
@@ -243,11 +244,11 @@ describe("SpaceMediaInputNode", () => {
     const transfer = vi.fn().mockRejectedValueOnce(new Error("PRIVATE_INTERNAL_UPLOAD_ERROR")).mockResolvedValueOnce(asset("uploaded"));
     const view = mount(document([input("input", "local")]), { upload: transfer });
     const file = dropFile(view.container);
-    await screen.findByRole("alert");
-    expect(screen.getByRole("alert")).toHaveTextContent("Upload failed. Try again.");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("PRIVATE_INTERNAL");
+    await waitFor(() => expect(transfer).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(view.container).not.toHaveTextContent("PRIVATE_INTERNAL");
     expect(screen.getByTestId("preview")).toHaveAttribute("data-asset-id", "local");
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
+    await act(async () => { dropFile(view.container, file); });
     expect(transfer).toHaveBeenNthCalledWith(2, file, "image", expect.any(AbortSignal));
     expect(screen.getByTestId("preview")).toHaveAttribute("data-asset-id", "uploaded");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -279,26 +280,32 @@ describe("SpaceMediaInputNode", () => {
     const producer: CanonicalNode = { ...input("producer"), kind: `generate.${type}`, config: { modelKey: null, prompt: "", parameters: {} } };
     const clearLabel = `Remove ${type}`;
     const view = mount(document([producer, result]));
+    const cancelNode = vi.fn();
+    view.scope.view.setState({ services: { cancelNode } });
     expect(screen.getByTestId("preview")).toHaveAttribute("data-asset-id", "local");
     expect(screen.getByRole("status")).toHaveTextContent("Generating");
     expect(screen.getByTestId("frame")).toHaveAttribute("data-full-bleed", "true");
     expect(screen.getByRole("button", { name: clearLabel })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Upload file")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(cancelNode).toHaveBeenCalledExactlyOnceWith("producer");
     dropFile(view.container); expect(view.upload).not.toHaveBeenCalled();
     act(() => { view.session.dispatch({ type: "node.config.fields", nodeId: "input", changes: [{ path: ["resultSource", "state"], value: "failed" }] }); });
-    expect(screen.getByRole("alert")).toHaveTextContent("The result could not be generated.");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByTestId("preview")).toHaveAttribute("data-asset-id", "local");
     expect(screen.getByRole("button", { name: clearLabel })).toBeEnabled();
     const execution: NodeExecutionDto = { executionId: "run", executionKind: "generation", mediaType: type, graphNodeId: "producer", status: "processing", progress: 20,
       errorCode: null, modelKey: null, outputAssetIds: [], createdAt: "2026-10-20T00:00:00.000Z" };
     act(() => view.session.patchRuntime("producer", { execution }));
-    expect(screen.getByRole("button", { name: clearLabel })).toBeDisabled();
+    // A durable failure wins over a stale active producer snapshot.
+    expect(screen.getByRole("button", { name: clearLabel })).toBeEnabled();
+    expect(screen.queryByTestId("generation-skeleton")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assets" })).not.toBeInTheDocument();
     act(() => view.session.patchRuntime("producer", { execution: { ...execution, executionId: "unrelated-run" } }));
     expect(screen.getByRole("button", { name: clearLabel })).toBeEnabled();
     act(() => { view.session.dispatch({ type: "node.config.fields", nodeId: "input", changes: [{ path: ["resultSource", "state"], value: "cancelled" }] }); });
-    expect(screen.getByRole("status")).toHaveTextContent("Generation was cancelled.");
+    expect(view.container).not.toHaveTextContent("Generation was cancelled.");
     expect(screen.getByTestId("preview")).toHaveAttribute("data-asset-id", "local");
     expect(screen.getByRole("button", { name: clearLabel })).toBeEnabled();
   });
@@ -324,12 +331,12 @@ describe("SpaceMediaInputNode", () => {
     expect(screen.getByRole("button", { name: "Assets" })).toBeEnabled();
   });
 
-  it("keeps an existing asset through query errors, supports query retry, and respects read-only input", () => {
+  it("keeps an existing asset through query errors, supports query retry, and respects read-only input", async () => {
     queries.errors.add("local");
     const view = mount(document([input("input", "local")]), { writable: false });
     expect(screen.getByTestId("preview")).toHaveAttribute("data-asset-id", "local");
-    expect(screen.getByRole("alert")).toHaveTextContent("Assets could not be loaded.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" })); expect(queries.refetch).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await retryToast(); expect(queries.refetch).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Remove image" })).toBeDisabled();
     dropFile(view.container); expect(view.upload).not.toHaveBeenCalled();
     expect(view.session.getDocument().nodes[0].config).toMatchObject({ assetId: "local" });
@@ -441,3 +448,5 @@ describe("SpaceMediaInputNode", () => {
     expect(view.session.getDocument().nodes[0].config).toMatchObject({ assetId: "local" });
   });
 });
+
+beforeEach(observeErrorToasts);

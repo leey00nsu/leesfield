@@ -13,7 +13,8 @@ import { GET, POST } from "./route";
 import { PATCH, DELETE } from "./[modelKey]/route";
 import { POST as hfImport } from "./import/route";
 import { GET as modalList, POST as modalImport } from "./modal-comfyui/route";
-import workflows from "@/server/modal-comfyui/fixtures/workflows.json";
+import originalWorkflows from "@/server/modal-comfyui/fixtures/workflows.json";
+const workflows=originalWorkflows.map(workflow=>({...workflow,capability:null}));
 import { ModalApiError } from "@/server/modal-comfyui/client";
 import { modelCatalogInputSchema } from "@/server/model-catalog/catalog-schema";
 const input = { type: "llm", key: "llm-test", label: "Assistant", vendor: "VENDOR", provider: "openai_compatible",
@@ -92,4 +93,6 @@ it("lists safe Modal metadata and returns an inactive draft that still passes th
   expect(modelCatalogInputSchema.safeParse(draft).success).toBe(true);
   expect(mocks.modal).toHaveBeenLastCalledWith("/api/workflows/krea2-t2i");
   expect((await modalImport(request("POST", { workflowId: "../escape" }))).status).toBe(400);
+  mocks.modal.mockResolvedValueOnce({...workflows[0],capability:"background_removal"});
+  expect((await modalImport(request("POST", { workflowId: "krea2-t2i" }))).status).toBe(400);
 });

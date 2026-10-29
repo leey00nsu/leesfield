@@ -1,3 +1,4 @@
+import { observeErrorToasts, latestToastAction, retryToast } from "@/test-utils/toast-recovery";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -174,10 +175,11 @@ describe("SpaceCompareNode", () => {
 
   it("shows a safe asset error, retries only the failed side and keeps the connected side", async () => {
     mocks.errors.add("before"); const view = mount();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Image A: Assets could not be loaded.");
+    await latestToastAction();
+    expect(view.container).not.toHaveTextContent("Image A: Assets could not be loaded.");
     expect(screen.getByText("Image B connected")).toBeInTheDocument(); expect(view.container).not.toHaveTextContent("PRIVATE_ASSET_ERROR");
     fireEvent.click(view.container.querySelector("[data-space-node-body]")!);
-    mocks.errors.delete("before"); fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    mocks.errors.delete("before"); await retryToast();
     await screen.findByRole("slider"); expect(mocks.getAsset.mock.calls.map(call => call[0])).toEqual(["before", "after", "before"]);
     expect(view.durable).not.toHaveBeenCalled();
   });
@@ -203,3 +205,5 @@ describe("SpaceCompareNode", () => {
     expect(screen.getByAltText("이미지 A")).toBeInTheDocument(); expect(screen.getByAltText("이미지 B")).toBeInTheDocument();
   });
 });
+
+beforeEach(observeErrorToasts);

@@ -43,6 +43,7 @@ export function GradioContractFields({
   scope = "all",
   disabled = false,
   excludeNames = [],
+  purpose = "generation",
 }: {
   contract: GradioContract;
   values: Record<string, unknown>;
@@ -51,6 +52,7 @@ export function GradioContractFields({
   scope?: "all" | "attachments" | "options";
   disabled?: boolean;
   excludeNames?: readonly string[];
+  purpose?: "generation" | "configuration";
 }) {
   const ko = useLocale() === "ko";
   const [customChoices, setCustomChoices] = useState<Record<string, string>>({});
@@ -79,7 +81,7 @@ export function GradioContractFields({
   const visibleContract = { ...contract, inputRules: undefined, inputGroups: undefined, inputs: fields };
   const error = gradioFormError(visibleContract, {
     prompt, dynamicParams: Object.fromEntries(Object.entries(values).filter(([key]) => keys.has(key))),
-  }, "options");
+  }, purpose === "configuration" ? "configuration" : "options");
   return (
     <div data-contract-fields={scope} className={scope === "attachments"
       ? "flex max-h-[35vh] min-w-0 flex-col gap-3 overflow-y-auto px-4 pt-4"

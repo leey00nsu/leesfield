@@ -7,6 +7,12 @@ const node = (kind: string, config: CanonicalNode["config"]): CanonicalNode => (
   id: "source", kind, config, configVersion: 1, position: { x: 0, y: 0 }, selectedOutputAssetId: null,
 });
 describe("Space copy ownership", () => {
+  it.each(["", "한국어 전사"])("copies completed transcript %j and cancels pending copies without adopting execution", text => {
+    const source = node("input.prompt", { text, resultSource: { nodeId: "audio", executionId: "run", portId: "tool_transcript", index: 0, state: "completed" } });
+    expect(copySpaceConfig(source, new Map([["audio", "new-audio"]]), () => "id")).toMatchObject({ text, resultSource: { nodeId: "new-audio", executionId: null, state: "completed" } });
+    const pending = node("input.prompt", { text: "", resultSource: { nodeId: "audio", executionId: "run", portId: "tool_transcript", index: 0, state: "pending" } });
+    expect(copySpaceConfig(pending, new Map(), () => "id")).toMatchObject({ text: "", resultSource: { executionId: null, state: "cancelled" } });
+  });
   it("remaps Gallery occurrence edges while preserving asset identities and legacy exclusions", () => {
     const source = node("output.gallery", { mediaType: null, excludedAssetIds: ["edge"], legacyExcludedEdgeIds: ["edge", "missing"], excludedOccurrences: [
       { edgeId: "edge", assetId: "edge", occurrence: 1 }, { edgeId: "missing", assetId: "other", occurrence: 0 },

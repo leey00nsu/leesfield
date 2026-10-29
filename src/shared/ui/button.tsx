@@ -24,7 +24,10 @@ export function Button({
   disabled,
   ...props
 }: Props) {
-  const child = asChild ? Children.only(children) : null;
+  // Server Component children can arrive as a lazy React node. toArray unwraps
+  // it before enforcing the single element required by Base UI's render prop.
+  const elements = asChild ? Children.toArray(children) : [];
+  const child = asChild ? Children.only(elements.length === 1 ? elements[0] : null) : null;
   const loading = isLoading ? (
     <>
       <Loader2 className="size-4 animate-spin" aria-hidden="true" />

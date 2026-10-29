@@ -3,7 +3,7 @@
 import { AppVideoPlayer } from "@/shared/ui/app-video-player";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, Loader2, Video } from "lucide-react";
+import { Copy, Video } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { useMediaAssetList } from "@/features/media-assets/hook/use-media-assets";
 import { useCanvasTranslation } from "@/shared/i18n/use-canvas-translation";
@@ -19,6 +19,8 @@ import type { NodeExecutionDto } from "../../model/node-execution-types";
 import { useSpaceEditor, useSpaceResolvedInput, useSpaceSelector, useSpaceViewSelector, type SpaceEditorScope } from "../space-editor-provider";
 import { NodeViewTabs } from "./node-view-tabs";
 import { SpaceNodeFrame } from "./space-node-frame";
+import { SpaceNodeErrorNotice } from "./space-node-error-notice";
+import { SpaceNodePending } from "./space-node-pending";
 import styles from "./space-node-assistant.module.css";
 
 function promptOf(config: unknown): string {
@@ -38,15 +40,6 @@ function assistantRecords(history: readonly NodeExecutionDto[] | undefined, runt
 }
 function completedResult(records: readonly NodeExecutionDto[]) {
   return records.find(row => row.status === "completed" && (row.outputText || row.outputItems?.length));
-}
-
-function AssistantPending({ overlay = false }: { overlay?: boolean }) {
-  const t = useTranslations("generation.canvas");
-  return <div role="status" aria-live="polite" aria-label={t("generating")}
-    className={cn(styles.pending, overlay && styles.pendingOverlay)} data-space-assistant-pending="">
-    <Loader2 className="size-6 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-    <span>{t("generating")}</span>
-  </div>;
 }
 
 // Invalidations are synchronous, including delete/undo and reset A→B→A between
@@ -77,16 +70,6 @@ function useActionGuard(scope: SpaceEditorScope, graphId: string, nodeId: string
   return guard;
 }
 
-const failureMessages: Record<string, [string, string]> = {
-  ASSISTANT_PROVIDER_REJECTED: ["모델 제공자가 요청을 거부했습니다.", "The model provider rejected the request."],
-  ASSISTANT_PROVIDER_UNAVAILABLE: ["모델 제공자에 연결할 수 없습니다.", "Could not connect to the model provider."],
-  ASSISTANT_MODEL_UNAVAILABLE: ["선택한 모델을 사용할 수 없습니다.", "The selected model is unavailable."],
-  ASSISTANT_VISUAL_UNSUPPORTED: ["선택한 모델은 이미지·비디오 입력을 지원하지 않습니다.", "The selected model does not support image or video inputs."],
-  ASSISTANT_INPUT_UNAVAILABLE: ["연결된 참고자료를 읽을 수 없습니다.", "Could not read the connected references."],
-  ASSISTANT_FRAME_EXTRACTION_FAILED: ["비디오의 대표 프레임을 추출하지 못했습니다.", "Could not extract a preview frame from the video."],
-  ASSISTANT_LEASE_EXPIRED: ["실행 시간이 초과됐습니다. 다시 실행해 주세요.", "The request timed out. Try again."],
-  ASSISTANT_LIST_INVALID: ["모델이 올바른 목록을 반환하지 않았습니다. 지시문을 확인하고 다시 실행해 주세요.", "The model returned an invalid list. Check the instructions and try again."],
-};
 
 /** Complete native presenter; Frame owns the single header, services and ports. */
 export function SpaceAssistantNode({ nodeId }: { nodeId: string }) {
@@ -100,7 +83,7 @@ export function SpaceAssistantNode({ nodeId }: { nodeId: string }) {
 }
 
 function AssistantBody({ nodeId, graphId, savedPrompt }: { nodeId: string; graphId: string; savedPrompt: string }) {
-  const scope = useSpaceEditor(), tc = useCanvasTranslation(), t = useTranslations("assistantList"), ko = useLocale().startsWith("ko");
+  const scope = useSpaceEditor(), tc = useCanvasTranslation(), t = useTranslations("assistantList"), te = useTranslations("nodeStudio.execution"), ko = useLocale().startsWith("ko");
   const writable = useSpaceSelector(state => state.writable), persisted = useSpaceSelector(state => state.persistedNodeIds.has(nodeId));
   const disposed = useSpaceSelector(state => state.disposed), runtime = useSpaceSelector(state => state.runtimeByNode.get(nodeId)?.execution);
   const submissionPending = useSpaceSelector(state => state.runtimeByNode.get(nodeId)?.submissionPending === true);
@@ -173,6 +156,7 @@ function AssistantBody({ nodeId, graphId, savedPrompt }: { nodeId: string; graph
         title={copyText?.trim() ? ko ? "복사" : "Copy" : ko ? "복사할 텍스트가 없습니다." : "No text to copy."}
         className={cn(styles.copy, "nodrag nopan")}><Copy aria-hidden="true" /></button>
     </div>
+    {executions.isError && <SpaceNodeErrorNotice message={te("loadError")} onRetry={() => executions.refetch()} />}
     {tab === "original" ? <div role="tabpanel" id={`${nodeId}-original-panel`} aria-labelledby={`${nodeId}-original-tab`} className={cn(styles.source, "nowheel")} data-pending={pending}>
       {connectedText.connected && <span className={styles.context} title={connectedText.text ?? ""}>
         {ko ? "텍스트 입력: " : "Text input: "}{connectedText.text || (ko ? "결과를 기다리는 중" : "Waiting for a result")}
@@ -200,9 +184,13 @@ function AssistantBody({ nodeId, graphId, savedPrompt }: { nodeId: string; graph
             else { setDraftState(null); publishPrompt(value, token); }
           }} />}
       </NodeTextEditor>
-      {pending && <AssistantPending overlay />}
+      {pending && <SpaceNodePending editor state={{ active: true, execution: latest, status: latest?.status }} disabled={!writable}
+        data-space-assistant-pending="" onCancel={() => scope.view.getState().services.cancelNode?.(nodeId)} />}
+
     </div> : <div role="tabpanel" id={`${nodeId}-result-panel`} aria-labelledby={`${nodeId}-result-tab`} className={cn(styles.result, "nowheel")}>
-      {pending && <AssistantPending overlay={Boolean(result)} />}
+
+      {pending && <SpaceNodePending editor state={{ active: true, execution: latest, status: latest?.status }} disabled={!writable}
+        data-space-assistant-pending="" onCancel={() => scope.view.getState().services.cancelNode?.(nodeId)} />}
       {(result || !pending) && <div className={styles.resultContent}>{result?.outputMode === "list" && result.outputItems?.length ? <ol className={styles.results} aria-label={t("results")}>
         {result.outputItems.map((item, index) => <li key={item.id} className={styles.item} data-selected={result.selectedItemId === item.id}>
           <div className={styles.itemHeader}>
@@ -217,9 +205,7 @@ function AssistantBody({ nodeId, graphId, savedPrompt }: { nodeId: string; graph
         </li>)}
       </ol> : result?.outputText ?? (ko ? "아직 생성된 결과가 없습니다." : "No generated result yet.")}</div>}
     </div>}
-    {latest?.status === "failed" && <span role="alert" className={styles.error}>
-      {(latest.errorCode && Object.hasOwn(failureMessages, latest.errorCode) ? failureMessages[latest.errorCode] : ["생성에 실패했습니다. 다시 실행해 주세요.", "Generation failed. Try again."])[ko ? 0 : 1]}
-    </span>}
+
   </div>;
 }
 

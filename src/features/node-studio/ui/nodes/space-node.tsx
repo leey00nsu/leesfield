@@ -1,5 +1,6 @@
 "use client";
 
+import { AppPromptMessagePolicy } from "@/shared/ui/app-prompt-message";
 import { useMemo } from "react";
 import { isUnavailableEditNodeKind } from "@/shared/generation-graph/node-availability";
 import { validateNodeConfig } from "@/shared/generation-graph/node-registry";
@@ -17,6 +18,9 @@ import { SpaceRetiredNode } from "./space-node-retired";
 
 /** One presenter per supported kind; opaque/retired content never enters an editor. */
 export function SpaceNode({ nodeId }: { nodeId: string }) {
+  return <AppPromptMessagePolicy value="toast"><SpaceNodeContent nodeId={nodeId} /></AppPromptMessagePolicy>;
+}
+function SpaceNodeContent({ nodeId }: { nodeId: string }) {
   const node = useSpaceSelector(state => state.nodeById.get(nodeId));
   const kind = node?.kind, configVersion = node?.configVersion, config = node?.config;
   const supported = useMemo(() => Boolean(kind && configVersion !== undefined && validateNodeConfig(kind, configVersion, config).supported), [kind, configVersion, config]);

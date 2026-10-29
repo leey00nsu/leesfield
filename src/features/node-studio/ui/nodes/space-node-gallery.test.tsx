@@ -1,3 +1,4 @@
+import { observeErrorToasts, latestToastAction, retryToast } from "@/test-utils/toast-recovery";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -238,8 +239,8 @@ describe("native Output Gallery", () => {
     expect(slots()).toEqual(["pending", "audio", "failed", "first", "cancelled", "duplicate", "a", "v"]);
     expect(visible(view.container)).toEqual([["audio", "sound"], ["image", "a"], ["image", "a"], ["image", "a"], ["video", "v"]]);
     expect(screen.getByText("8 items")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent("The result could not be generated.");
-    expect(screen.getByText("Generation was cancelled.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Generation was cancelled.")).not.toBeInTheDocument();
     expect(view.session.getDocument()).toBe(document);
     open(view.container, "a");
     const dialog = await screen.findByRole("dialog");
@@ -399,12 +400,12 @@ describe("native Output Gallery", () => {
 
   it("keeps failed asset slots and provides query retry plus original-media retry", async () => {
     failures.add("b"); const view = mount();
-    const failedTile = tile(view.container, "b"); const error = await within(failedTile).findByRole("alert");
+    const failedTile = tile(view.container, "b"); await latestToastAction();
     expect(visible(view.container)).toHaveLength(5);
-    failures.delete("b"); fireEvent.click(within(error).getByRole("button", { name: "Retry" }));
+    failures.delete("b"); await retryToast();
     await within(failedTile).findByAltText("b.original.png");
     const thumbnail = within(failedTile).getByRole("img"); fireEvent.error(thumbnail);
-    fireEvent.click(within(failedTile).getByRole("button", { name: "Retry" }));
+    await retryToast();
     expect(within(failedTile).getByRole("img")).not.toBe(thumbnail);
     open(view.container, "b"); const dialog = await screen.findByRole("dialog"); const original = await within(dialog).findByAltText("b.original.png");
     expect(original).toHaveAttribute("src", "https://media.example/b"); fireEvent.error(original);
@@ -564,10 +565,12 @@ describe("native Output Gallery", () => {
     mocks.poster.mockRejectedValueOnce(new Error("DECODE_FAILED")); const view = mount();
     await waitFor(() => expect(view.client.getQueryData(mediaAssetKeys.detail("v"))).toBeDefined());
     act(() => Visibility.emit(tile(view.container, "v"), true));
-    const error = await within(tile(view.container, "v")).findByRole("alert");
+    await latestToastAction();
     expect(mocks.poster).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(error).getByRole("button", { name: "Retry" }));
+    await retryToast();
     await waitFor(() => expect(within(tile(view.container, "v")).getByRole("img")).toHaveAttribute("src", "blob:poster-v"));
     expect(mocks.poster).toHaveBeenCalledTimes(2); expect(view.session.getDocument()).toBe(view.document);
   });
 });
+
+beforeEach(observeErrorToasts);

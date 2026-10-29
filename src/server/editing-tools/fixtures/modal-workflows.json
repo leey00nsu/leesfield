@@ -1,0 +1,197 @@
+[
+  {
+    "id": "birefnet-background-removal-cpu",
+    "name": "BiRefNet Lite Background Removal (CPU)",
+    "category": "image",
+    "output_media": [
+      "image"
+    ],
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "type": "string",
+          "format": "comfy-input-name",
+          "x-media": "image",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Uploaded source image; result preserves the original dimensions."
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "additionalProperties": false
+    },
+    "advanced_schema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputs": {
+      "3": {
+        "role": "result",
+        "output_name": "foreground"
+      },
+      "5": {
+        "role": "result",
+        "output_name": "mask"
+      }
+    },
+    "required_outputs": [
+      "foreground",
+      "mask"
+    ],
+    "version": "ccb91b1ccd7b79fab6d099f0944b24c011fcae81462af3dd3a0afb5e6a184a4f",
+    "capability": "background_removal"
+  },
+  {
+    "id": "uvr-music-separation",
+    "name": "UVR Music Separation",
+    "category": "audio",
+    "output_media": [
+      "audio"
+    ],
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audio"
+      ],
+      "properties": {
+        "audio": {
+          "type": "string",
+          "format": "comfy-input-name",
+          "x-media": "audio",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Uploaded music file (WAV, FLAC, MP3, OGG or M4A)"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "melband-roformer",
+            "bs-roformer-viperx",
+            "mdx-net-inst-hq3",
+            "vr-hp2"
+          ],
+          "default": "melband-roformer",
+          "description": "UVR two-stem model; MelBand is the default, BS-RoFormer is an alternative, MDX-Net and VR are legacy choices."
+        },
+        "output_format": {
+          "type": "string",
+          "enum": [
+            "flac",
+            "mp3",
+            "wav"
+          ],
+          "default": "flac",
+          "description": "Output encoding for both stems: FLAC, MP3 (320 kbps), or WAV (16-bit PCM)."
+        }
+      }
+    },
+    "advanced_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "overlap": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8,
+          "default": 4,
+          "description": "Overlapping prediction windows for RoFormer models; ignored by MDX-Net and VR."
+        }
+      }
+    },
+    "outputs": {
+      "3": {
+        "role": "result",
+        "output_name": "vocals"
+      },
+      "4": {
+        "role": "result",
+        "output_name": "instrumental"
+      }
+    },
+    "required_outputs": [
+      "vocals",
+      "instrumental"
+    ],
+    "version": "f8107ca58d27adf5acbc95b0f62c13332528ee714909f764896965c7a647efd9",
+    "capability": "vocal_separation"
+  },
+  {
+    "id": "faster-whisper-transcription",
+    "name": "Whisper large-v3-turbo Transcription",
+    "category": "audio",
+    "output_media": [
+      "text"
+    ],
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audio"
+      ],
+      "properties": {
+        "audio": {
+          "type": "string",
+          "format": "comfy-input-name",
+          "x-media": "audio",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Uploaded speech audio (WAV, FLAC, MP3, OGG or M4A).",
+          "pattern": "^(?!\\.{1,2}$)[^/\\\\]+$"
+        },
+        "device": {
+          "type": "string",
+          "enum": [
+            "gpu",
+            "cpu"
+          ],
+          "default": "gpu",
+          "description": "Dedicated L4/A10 GPU FP16 (default), or CPU INT8."
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "ko",
+            "auto",
+            "en",
+            "ja",
+            "zh",
+            "es",
+            "fr",
+            "de"
+          ],
+          "default": "ko",
+          "description": "Transcription language; auto enables language detection."
+        }
+      }
+    },
+    "advanced_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "outputs": {
+      "2": {
+        "role": "result",
+        "output_name": "transcript"
+      }
+    },
+    "required_outputs": [
+      "transcript"
+    ],
+    "limits": {
+      "max_assets": 1,
+      "max_input_files": 1,
+      "max_audio_duration_seconds": 7200
+    },
+    "version": "d7e1550415435f19163a9bac2fcc76eb6a45efcd9b9a63552acfe50467570f80",
+    "capability": "transcription"
+  }
+]
