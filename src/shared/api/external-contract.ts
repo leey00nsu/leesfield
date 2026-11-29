@@ -2,10 +2,11 @@ import { z } from "zod";
 import { extendZodWithOpenApi } from "@asteasolutions/zod-to-openapi";
 import { maxExternalFileBytes, maxExternalFiles } from "./request-limits";
 import { promptPresetKeySchema } from "@/shared/prompt-presets/prompt-preset-contract";
+import { assetProjectIdsSchema } from "@/shared/media-assets/media-asset-contract";
 export * from "./request-limits";
 extendZodWithOpenApi(z);
 
-export const externalApiVersion = "3.0.0";
+export const externalApiVersion = "3.1.0";
 export const mediaTypes = ["image", "video", "audio"] as const;
 export type GenerationMedia = (typeof mediaTypes)[number];
 export const generationStatusSchema = z.enum([
@@ -32,11 +33,12 @@ export const errorResponseSchema = z.object({
 });
 const image = z.object({
   url: z.string(),
+  assetId: z.string().nullable().optional().describe("ID of the saved output asset, if available."),
   width: z.number().optional(),
   height: z.number().optional(),
 });
 const video = image.extend({ durationSec: z.number().optional() });
-const audio = z.object({ url: z.string(), durationSec: z.number().optional() });
+const audio = image.pick({ url: true, assetId: true }).extend({ durationSec: z.number().optional() });
 export const statusResponseSchemas = {
   image: generationResponseSchema.extend({
     result: z.object({ images: z.array(image) }).optional(),
@@ -72,6 +74,7 @@ export const externalGenerationRequestSchema = z
       .min(1)
       .describe("Model ID from the authenticated model list."),
     dynamicParams: z.record(z.string(), z.unknown()).default({}),
+    projectIds: assetProjectIdsSchema.optional().describe("Assign saved outputs to these owned projects."),
     promptPreset: z.object({ key: promptPresetKeySchema, revision: z.number().int().positive() }).strict().optional()
       .describe("Optional owner preset reference; platform:read or higher required. Fetch the preset, then send the final prompt and parameters in dynamicParams. The server validates current active state and revision."),
   })
@@ -89,6 +92,7 @@ const multipartMetadata = {
 export const externalGenerationMultipartSchema = externalGenerationRequestSchema
   .extend({
     promptPreset: z.string().optional().describe("JSON-encoded {key,revision} owner preset reference."),
+    projectIds: z.string().optional().describe("JSON-encoded array of owned project IDs."),
     dynamicParams: z
       .string()
       .optional()

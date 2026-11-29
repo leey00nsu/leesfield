@@ -15,6 +15,7 @@ import { getModelCatalog } from "@/server/model-catalog/catalog-service";
 
 export type SubmitImageGenerationInput = {
   transaction?: Prisma.TransactionClient;
+  outputProjectIds?: string[];
   payload: ImageGenerationFormValues;
   cinema?: CinemaSnapshot;
   ownerEmail: string;
@@ -52,6 +53,7 @@ function isUniqueConstraintError(error: unknown) {
 
 export async function submitImageGeneration({
   transaction,
+  outputProjectIds,
   payload,
   ownerEmail,
   apiKeyId = null,
@@ -97,7 +99,10 @@ export async function submitImageGeneration({
     const recordPayload = requestSnapshot
       ? { ...payload, initImages: [] }
       : applyUploadedGenerationInputAssets({ ...payload, initImages }, uploaded);
-    record = transaction
+    record = outputProjectIds?.length
+      ? await createImageGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot,
+          inputAssetRefs ?? (uploaded.length ? uploaded.map(({ ref }) => ref) : undefined), cinema, transaction, outputProjectIds)
+      : transaction
       ? await createImageGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot, inputAssetRefs, cinema, transaction)
       : cinema
       ? await createImageGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot, inputAssetRefs ?? (uploaded.length ? uploaded.map(({ ref }) => ref) : undefined), cinema)

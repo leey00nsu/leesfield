@@ -54,7 +54,7 @@ export function ApiDocsPermissions({ permissions = [], conditionalPermissions = 
               <td className="py-3 pr-3 text-xs text-muted-foreground">{t("conditional")}</td>
               <td className="py-3 pr-3">{permissionLink(permission)}</td>
               <td className="py-3 text-xs leading-6 text-muted-foreground">
-                {t.rich(condition === "present" ? "whenProvided" : "whenEquals", {
+                {t.rich(condition === "present" ? "whenProvided" : condition === "nonempty" ? "whenNonempty" : "whenEquals", {
                   field, value: condition,
                   condition: (chunks) => <code className="whitespace-nowrap">{chunks}</code>,
                 })}

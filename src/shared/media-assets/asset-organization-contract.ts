@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mediaAssetIdSchema, mediaTypeSchema } from "./media-asset-contract";
+import { assetProjectIdsSchema, mediaAssetIdSchema, mediaTypeSchema } from "./media-asset-contract";
 
 export const assetNameSchema = z.string().trim().transform((value) => value.normalize("NFC"))
   .pipe(z.string().min(1).max(255).refine((value) => !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value), "INVALID_ASSET_NAME"));
@@ -28,7 +28,7 @@ export const updateAssetFolderSchema = z.object({
 export const deleteAssetOrganizationSchema = z.object({ expectedVersion: versionSchema }).strict();
 export const createAssetTagSchema = z.object({ name: assetNameSchema }).strict();
 export const updateAssetTagSchema = z.object({ name: assetNameSchema, expectedVersion: versionSchema }).strict();
-export const updateAssetMetadataSchema = z.object({
+const assetMetadataFields = {
   expectedVersion: versionSchema,
   referenceId: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).nullable().optional(),
   displayName: assetNameSchema.nullable().optional(),
@@ -37,10 +37,18 @@ export const updateAssetMetadataSchema = z.object({
   description: assetDescriptionSchema.nullable().optional(),
   managementStatus: assetManagementStatusSchema.nullable().optional(),
   starred: z.boolean().optional(),
+  projectIds: assetProjectIdsSchema.optional(),
+};
+const hasMetadataUpdate = (input: { expectedVersion: number }) =>
+  Object.keys(input).some(key => key !== "expectedVersion");
+
+export const updatePublicAssetMetadataSchema = z.strictObject(assetMetadataFields)
+  .refine(hasMetadataUpdate, "EMPTY_ASSET_UPDATE");
+export const updateAssetMetadataSchema = z.strictObject({
+  ...assetMetadataFields,
   folderId: mediaAssetIdSchema.nullable().optional(),
   tagIds: tagIdsSchema.optional(),
-  projectIds: z.array(mediaAssetIdSchema).max(100).refine((ids) => new Set(ids).size === ids.length, "DUPLICATE_PROJECT_IDS").optional(),
-}).strict().refine((value) => ["referenceId", "displayName", "classification", "displayVersion", "description", "managementStatus", "starred", "folderId", "tagIds", "projectIds"].some((key) => key in value), "EMPTY_ASSET_UPDATE");
+}).refine(hasMetadataUpdate, "EMPTY_ASSET_UPDATE");
 export const batchAssetMetadataSchema = z.object({
   assets: z.array(z.object({ id: mediaAssetIdSchema, expectedVersion: versionSchema }).strict()).min(1).max(100)
     .refine((assets) => new Set(assets.map((asset) => asset.id)).size === assets.length, "DUPLICATE_ASSET_IDS"),

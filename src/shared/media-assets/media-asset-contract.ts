@@ -1,5 +1,8 @@
 import type { ImageVariants } from "@/shared/media-assets/image-variants";
+import { extendZodWithOpenApi } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
+
+extendZodWithOpenApi(z);
 
 export const mediaTypeSchema = z.enum(["image", "audio", "video"]);
 export type MediaType = z.infer<typeof mediaTypeSchema>;
@@ -17,6 +20,9 @@ export const mediaAssetIdSchema = z
   .max(128)
   .regex(/^[A-Za-z0-9_-]+$/);
 
+export const assetProjectIdsSchema = z.array(mediaAssetIdSchema).max(100)
+  .refine(ids => new Set(ids).size === ids.length, "DUPLICATE_PROJECT_IDS");
+
 const fileNameSchema = z
   .string()
   .trim()
@@ -30,6 +36,7 @@ export const createMediaUploadSchema = z
     fileName: fileNameSchema,
     declaredMimeType: z.string().trim().toLowerCase().max(120),
     declaredBytes: z.number().int().positive(),
+    projectIds: assetProjectIdsSchema.optional(),
     operationId: mediaAssetIdSchema.optional(),
     outputPortId: mediaAssetIdSchema.optional(),
     sortOrder: z.number().int().nonnegative().default(0),

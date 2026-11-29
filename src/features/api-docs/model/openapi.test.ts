@@ -170,7 +170,7 @@ describe("public API protocol", () => {
   it("contains generic authenticated operations without instance catalog data", () => {
     const document = getOpenApiDocument();
     expect(document.info.version).toBe(externalApiVersion);
-    expect(document.info.version).toBe("3.0.0");
+    expect(document.info.version).toBe("3.1.0");
     expect(document.openapi).toBe("3.1.0");
     // The same document crosses the React server/client boundary in the docs UI.
     const assertPlainJson = (value: unknown, path = "$doc") => {
@@ -199,7 +199,7 @@ describe("public API protocol", () => {
       /ModelInput[0-9]|secret-space/,
     );
     expect(catalog).not.toHaveBeenCalled();
-    expect(Object.values(document.paths).flatMap((path) => Object.keys(path))).toHaveLength(47);
+    expect(Object.values(document.paths).flatMap((path) => Object.keys(path))).toHaveLength(52);
     for (const path of Object.values(document.paths))
       for (const operation of Object.values(path))
         expect(operation.security).toEqual([{ ApiKeyAuth: [] }, { BearerAuth: [] }]);
@@ -241,6 +241,7 @@ describe("public API protocol", () => {
       "type",
       "model",
       "dynamicParams",
+      "projectIds",
       "promptPreset",
     ]);
     expect(schema.properties!.model).not.toHaveProperty("enum");
@@ -250,6 +251,7 @@ describe("public API protocol", () => {
         type: "image",
         model: "selected-id",
         dynamicParams: { prompt: "sample", seed: 0 },
+        projectIds: ["demo-project"],
       },
       { type: "video", model: "selected-id", prompt: "wrong-place" },
       { type: "invalid", model: "selected-id" },
@@ -259,7 +261,7 @@ describe("public API protocol", () => {
       );
     const multipart=request.content["multipart/form-data"].schema as SchemaObject;
     const validateMultipart=new Ajv2020({strict:false,validateFormats:false}).compile(multipart);
-    expect(validateMultipart({type:"image",model:"selected-id","file:frame":"binary-content"})).toBe(true);
+    expect(validateMultipart({type:"image",model:"selected-id","file:frame":"binary-content",projectIds:'["demo-project"]'})).toBe(true);
     expect(validateMultipart({type:"image",model:"selected-id",seed:"42"})).toBe(false);
   });
   it("exposes action permissions and actual query normalization as structured metadata", async () => {
@@ -285,7 +287,12 @@ describe("public API protocol", () => {
     ]);
     expect(document.paths["/api/external/generations"]!.post!["x-conditional-permissions"]).toEqual([
       { field: "promptPreset", permission: "presets:read", condition: "present" },
+      { field: "projectIds", permission: "assets:update", condition: "nonempty" },
     ]);
+    expect(document.paths["/api/external/assets/projects"]!.post!["x-required-permissions"]).toEqual(["assets:manage-projects"]);
+    expect(document.paths["/api/external/assets"]!.get!.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "projectId" }), expect.objectContaining({ name: "starred" }),
+    ]));
   });
 });
 it("keeps filesystem external routes covered by the generated document", async () => {

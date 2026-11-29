@@ -10,6 +10,14 @@ import { postgresIntegrationEnabled } from "@/test-utils/postgres-integration";
 
 import { MediaAssetNotFoundError, MediaOperationConflictError, MediaQuotaExceededError } from "./media-asset-errors";
 import { mediaAssetRepository } from "./media-asset-repository";
+import { assetProjectService } from "./asset-project-service";
+import { assetOrganizationService } from "./asset-organization-service";
+import { saveImageGenerationResult } from "@/server/image-generation/image-generation-repository";
+import { saveVideoGenerationResult } from "@/server/video-generation/video-generation-repository";
+import { saveAudioGenerationResult } from "@/server/audio-generation/audio-generation-repository";
+import { getGeneration } from "@/server/image-generation/image-generation-store";
+import { getVideoGeneration } from "@/server/video-generation/video-generation-store";
+import { getAudioGeneration } from "@/server/audio-generation/audio-generation-store";
 
 const integration = describe.skipIf(!postgresIntegrationEnabled);
 
@@ -28,7 +36,72 @@ integration("MediaAsset PostgreSQL lifecycle", () => {
     await prisma.mediaOperation.deleteMany({ where: { ownerEmail } });
     await prisma.generationGraph.deleteMany({ where: { id: graphId } });
     await prisma.mediaCleanupTask.deleteMany({ where: { ownerEmail } });
+    await prisma.assetProject.deleteMany({ where: { ownerEmail } });
     await prisma.mediaAsset.deleteMany({ where: { ownerEmail } });
+  });
+
+  it("places every saved generation output into the surviving destination projects", async () => {
+    const surviving = await assetProjectService.create(ownerEmail, { name: "Output project" });
+    const removed = await assetProjectService.create(ownerEmail, { name: "Removed project" });
+    const outputProjectIds = [surviving.id, removed.id];
+    const lease = { token: randomUUID(), version: 1 };
+    const base = { ownerEmail, prompt: "", status: "processing" as const, progress: 0, outputProjectIds,
+      executionLeaseToken: lease.token, executionLeaseVersion: lease.version, executionLeaseUntil: new Date(Date.now() + 60000) };
+    const image = await prisma.imageGeneration.create({ data: { ...base, requestId: randomUUID() } });
+    const video = await prisma.videoGeneration.create({ data: { ...base, requestId: randomUUID() } });
+    const audio = await prisma.audioGeneration.create({ data: { ...base, requestId: randomUUID() } });
+    await assetProjectService.delete(ownerEmail, removed.id, { expectedVersion: 1 });
+    const artifact = (type: "image" | "video" | "audio", mimeType: string) => {
+      const storageObjectId = randomUUID();
+      return { type, mimeType, storageObjectId, storageProvider: "leemage" as const,
+        storageUrl: "https://storage.example/" + storageObjectId, bytes: 40,
+        width: type === "audio" ? null : 32, height: type === "audio" ? null : 32,
+        durationMs: type === "image" ? null : 1000 };
+    };
+    try {
+      await saveImageGenerationResult(image.id, "completed", 100, undefined, undefined, [artifact("image", "image/png"), artifact("image", "image/png")], lease);
+      await saveVideoGenerationResult(video.id, "completed", 100, undefined, undefined, lease, [artifact("video", "video/mp4")]);
+      await saveAudioGenerationResult(audio.id, "completed", 100, undefined, undefined, lease, [artifact("audio", "audio/wav")]);
+      const images = (await getGeneration(image.requestId, ownerEmail))?.result?.images ?? [];
+      const videos = (await getVideoGeneration(video.requestId, ownerEmail))?.result?.videos ?? [];
+      const audios = (await getAudioGeneration(audio.requestId, ownerEmail))?.result?.audios ?? [];
+      expect([images.length, videos.length, audios.length]).toEqual([2, 1, 1]);
+      const ids = [...images, ...videos, ...audios].map(output => output.assetId);
+      expect(ids.every(id => typeof id === "string")).toBe(true);
+      const memberships = await prisma.assetProjectMembership.findMany({ where: { ownerEmail, projectId: surviving.id } });
+      expect(memberships.map(row => row.assetId).sort()).toEqual([...ids].sort());
+    } finally {
+      await prisma.imageGeneration.delete({ where: { id: image.id } });
+      await prisma.videoGeneration.delete({ where: { id: video.id } });
+      await prisma.audioGeneration.delete({ where: { id: audio.id } });
+      await prisma.mediaAsset.deleteMany({ where: { ownerEmail, projectMemberships: { some: { projectId: surviving.id } } } });
+    }
+  });
+
+  it("commits upload placement once and preserves later metadata changes on confirmation replay", async () => {
+    const project = await assetProjectService.create(ownerEmail, { name: "Upload project" });
+    const id = randomUUID();
+    const url = "https://storage.example/" + id;
+    const presign = { objectId: id, objectName: id, objectUrl: url, presignedUrl: "https://upload.example/" + id,
+      expiresAt: new Date(Date.now() + 60000) };
+    await expect(mediaAssetRepository.requireUploadProjects("different-" + ownerEmail, [project.id])).rejects.toThrow("ASSET_ORGANIZATION_NOT_FOUND");
+    await mediaAssetRepository.requireUploadProjects(ownerEmail, [project.id]);
+    const upload = await mediaAssetRepository.createUploadSession(ownerEmail, {
+      intendedType: "image", fileName: "placement.png", declaredMimeType: "image/png", declaredBytes: 40,
+      sortOrder: 0, projectIds: [project.id],
+    }, presign, BigInt(1000000));
+    await mediaAssetRepository.claimUpload(ownerEmail, upload.id, new Date());
+    const confirmed = { ownerEmail, uploadId: upload.id, now: new Date(),
+      confirmed: { objectId: id, url, mimeType: "image/png", bytes: 40 },
+      inspected: { detectedMimeType: "image/png", width: 32, height: 32, durationMs: null } };
+    const initial = await mediaAssetRepository.completeUpload(confirmed);
+    expect(initial.projectMemberships).toEqual([{ projectId: project.id }]);
+    await assetOrganizationService.patch(ownerEmail, initial.id, { expectedVersion: initial.version, projectIds: [] });
+    expect(await mediaAssetRepository.claimUpload(ownerEmail, upload.id, new Date())).toMatchObject({
+      kind: "completed", asset: { id: initial.id, projectMemberships: [] },
+    });
+    expect(await mediaAssetRepository.completeUpload(confirmed)).toMatchObject({ id: initial.id, projectMemberships: [] });
+    expect(await prisma.mediaAsset.count({ where: { storageObjectId: id } })).toBe(1);
   });
 
   it("records browser frame captures as edited assets with owned video provenance, idempotent confirmation and no source output mutation", async () => {

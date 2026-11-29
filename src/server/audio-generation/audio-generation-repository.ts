@@ -22,6 +22,7 @@ import {
 import { historyMetadataFromRequest } from "@/server/history/lib/history-metadata";
 import type { GeneratedMediaArtifact } from "@/server/media-assets/generated-media-artifact";
 import { isCleanupClient, linkStorageCleanupToAsset } from "@/server/media-assets/media-cleanup-repository";
+import { assetProjectMembershipsForCreate } from "@/server/media-assets/asset-project-placement";
 
 export async function createAudioGenerationRecord(
   requestId: string,
@@ -32,6 +33,7 @@ export async function createAudioGenerationRecord(
   requestSnapshot?: Record<string, Prisma.InputJsonValue | null>,
   inputAssetRefs?: readonly GenerationInputAssetRef[],
   transaction?: Prisma.TransactionClient,
+  outputProjectIds?: string[],
 ) {
   const requestParams: Record<string, Prisma.InputJsonValue | null> = {};
   Object.entries(payload).forEach(([key, value]) => {
@@ -56,6 +58,7 @@ export async function createAudioGenerationRecord(
     apiKeyId,
     prompt: payload.prompt ?? "",
     requestParams: persistedRequest,
+    ...(outputProjectIds?.length ? { outputProjectIds } : {}),
     historyMetadata: historyMetadataFromRequest(persistedRequest) ?? undefined,
     modelKey: payload.model,
     graphNodeId,
@@ -117,14 +120,16 @@ export async function saveAudioGenerationResult(
       }
       const generation = await tx.audioGeneration.findUnique({
         where: { id: generationId },
-        select: { ownerEmail: true, requestId: true },
+        select: { ownerEmail: true, requestId: true, outputProjectIds: true },
       });
       if (!generation?.ownerEmail) throw new Error("GENERATION_OWNER_REQUIRED");
+      const projectMemberships = await assetProjectMembershipsForCreate(tx, generation.ownerEmail, generation.outputProjectIds);
       await tx.audioGenerationAudio.deleteMany({ where: { generationId } });
       for (const artifact of artifacts) {
         const asset = await tx.mediaAsset.create({
           data: {
             ownerEmail: generation.ownerEmail,
+            ...(projectMemberships ? { projectMemberships } : {}),
             type: "audio",
             origin: "generation",
             storageProvider: artifact.storageProvider,

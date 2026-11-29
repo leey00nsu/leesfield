@@ -23,6 +23,7 @@ function mapRecord(
     ? {
         images: images.map((image) => ({
           url: image.url,
+          ...(image.assetId ? { assetId: image.assetId } : {}),
           width: image.width ?? undefined,
           height: image.height ?? undefined,
         })),

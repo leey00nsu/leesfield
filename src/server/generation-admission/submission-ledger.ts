@@ -1,5 +1,6 @@
 import { withQueueTransaction } from "@/server/job-queue/job-queue-transaction";
 import { inQueueDomainTransaction } from "@/server/job-queue/job-queue-domain-transaction";
+import { requireOwnedAssetProjects } from "@/server/media-assets/asset-project-placement";
 import { QueueContractError } from "@/server/job-queue/contracts";
 import { createHmac } from "node:crypto";
 
@@ -59,6 +60,7 @@ export type BeginSubmissionResult =
   | { kind: "model-unavailable" };
 
 export type BeginSubmissionInput = {
+  projectIds?: readonly string[];
   requestId: string;
   ownerEmail: string;
   apiKeyId?: string | null;
@@ -307,6 +309,7 @@ export async function beginSubmission(
       }
     }
 
+    if (input.projectIds?.length) await requireOwnedAssetProjects(tx, input.ownerEmail, input.projectIds);
     const counts = await countPending(
       tx,
       input.ownerEmail,

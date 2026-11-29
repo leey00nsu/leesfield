@@ -9,6 +9,7 @@ import { enqueueQueueJobTx, queueScopeDigest } from "@/server/job-queue/job-queu
 import { requestQueueCancellationTx } from "@/server/job-queue/job-queue-recovery";
 import { findAssetLibraryIds, usesAssetLibraryQuery } from "./asset-library-search";
 import { lockOrganization } from "./asset-organization-repository";
+import { assetProjectMembershipsForCreate, requireOwnedAssetProjects } from "./asset-project-placement";
 import {
   countActiveMediaOperations,
   lockMediaOperationClaims,
@@ -632,6 +633,10 @@ async function createOperation(ownerEmail: string, input: CreateMediaOperationIn
   }
 }
 
+function requireUploadProjects(ownerEmail: string, projectIds: readonly string[]) {
+  return requireOwnedAssetProjects(prisma, ownerEmail, projectIds);
+}
+
 async function createUploadSession(
   ownerEmail: string,
   input: CreateMediaUploadInput,
@@ -719,6 +724,7 @@ async function createUploadSession(
         fileName: input.fileName,
         declaredMimeType: input.declaredMimeType,
         declaredBytes: BigInt(input.declaredBytes),
+        ...(input.projectIds?.length ? { outputProjectIds: input.projectIds } : {}),
         storageProvider: "leemage",
         storageObjectId: presign.objectId,
         storageObjectName: presign.objectName,
@@ -893,10 +899,12 @@ async function completeUpload(input: {
       if (active.count !== 1) throw new MediaOperationConflictError("MEDIA_OPERATION_TARGET_INVALID");
     }
 
+    const projectMemberships = await assetProjectMembershipsForCreate(tx, input.ownerEmail, session.outputProjectIds);
     const asset = await tx.mediaAsset.create({
       data: {
         ownerEmail: input.ownerEmail,
         type: session.intendedType,
+        ...(projectMemberships ? { projectMemberships } : {}),
         origin: session.operationId ? "media_operation" : "upload",
         originalFileName: session.operationId ? null : session.fileName,
         storageProvider: session.storageProvider,
@@ -1270,6 +1278,7 @@ export const mediaAssetRepository = {
   deleteTerminalOperationOutput,
   createOperation,
   createUploadSession,
+  requireUploadProjects,
   getPendingUpload,
   claimUpload,
   failUpload,

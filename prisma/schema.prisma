@@ -125,6 +125,7 @@ model ImageGeneration {
   apiKey            ApiKey?                @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
   prompt            String
   requestParams     Json?
+  outputProjectIds  String[]               @default([])
   historyMetadata   Json?
   modelKey          String?
   aspectRatio       String?
@@ -300,6 +301,7 @@ model VideoGeneration {
   apiKey            ApiKey?                @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
   prompt            String
   requestParams     Json?
+  outputProjectIds  String[]               @default([])
   historyMetadata   Json?
   modelKey          String?
   status            VideoGenerationStatus
@@ -352,6 +354,7 @@ model AudioGeneration {
   apiKey            ApiKey?                @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
   prompt            String
   requestParams     Json?
+  outputProjectIds  String[]               @default([])
   historyMetadata   Json?
   modelKey          String?
   status            AudioGenerationStatus
@@ -557,6 +560,7 @@ model MediaUploadSession {
   fileName          String
   declaredMimeType  String
   declaredBytes     BigInt
+  outputProjectIds  String[]                @default([])
   storageProvider   String
   storageObjectId   String                   @unique
   storageObjectName String

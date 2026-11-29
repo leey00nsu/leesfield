@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { prisma } from "@/server/db/prisma";
 import { postgresIntegrationEnabled } from "@/test-utils/postgres-integration";
+import { assetProjectService } from "@/server/media-assets/asset-project-service";
 
 import {
   beginSubmission,
@@ -99,6 +100,29 @@ integration("generation submission ledger", () => {
 
     expect(second).toMatchObject({ kind: "conflict", requestId: first });
     await prisma.generationSubmission.deleteMany({ where: { ownerEmail } });
+  });
+
+  it("checks project ownership for a new reservation and preserves replay after project deletion", async () => {
+    const ownerEmail = "it-placement-" + randomUUID() + "@example.com";
+    const project = await assetProjectService.create(ownerEmail, { name: "Placement" });
+    const requestId = requestIdFor("placement");
+    const projectIds = [project.id];
+    const input = { ownerEmail, projectIds, requestId, idempotencyKey: "placement-key", payloadHash: hashSubmissionPayload({ projectIds }) };
+    const foreignRequest = requestIdFor("foreign-placement");
+    try {
+      await expect(beginSubmission({ ...input, requestId: foreignRequest, ownerEmail: "foreign-" + ownerEmail }))
+        .rejects.toThrow("ASSET_ORGANIZATION_NOT_FOUND");
+      expect(await prisma.generationSubmission.count({ where: { requestId: foreignRequest } })).toBe(0);
+      expect(await beginSubmission(input)).toMatchObject({ kind: "created", requestId });
+      await assetProjectService.delete(ownerEmail, project.id, { expectedVersion: project.version });
+      const replay = { ...input, requestId: requestIdFor("placement-replay") };
+      expect(await beginSubmission(replay)).toMatchObject({ kind: "existing", requestId });
+      expect(await beginSubmission({ ...replay, projectIds: [], payloadHash: hashSubmissionPayload({}) }))
+        .toMatchObject({ kind: "conflict", requestId });
+    } finally {
+      await prisma.assetProject.deleteMany({ where: { id: project.id, ownerEmail } });
+      await prisma.generationSubmission.deleteMany({ where: { ownerEmail } });
+    }
   });
 
   it("lets only one concurrent retry reclaim a failed reservation", async () => {

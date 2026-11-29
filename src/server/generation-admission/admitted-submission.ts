@@ -35,6 +35,7 @@ export type AdmitSubmissionInput = {
   modelKey?: string | null;
   modelType?: "image" | "video" | "audio";
   graphNodeId?: string | null;
+  projectIds?: readonly string[];
 };
 
 /**
@@ -58,6 +59,7 @@ export async function admitSubmission(
     modelKey: input.modelKey ?? null,
     modelType: input.modelType,
     graphNodeId: input.graphNodeId ?? null,
+    ...(input.projectIds?.length ? { projectIds: input.projectIds } : {}),
   });
 
   switch (result.kind) {

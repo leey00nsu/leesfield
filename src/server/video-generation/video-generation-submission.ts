@@ -16,6 +16,7 @@ import { createVideoGenerationRecord } from "./video-generation-repository";
 
 export type SubmitVideoGenerationInput = {
   transaction?: Prisma.TransactionClient;
+  outputProjectIds?: string[];
   payload: VideoGenerationFormValues;
   cinema?: CinemaSnapshot;
   ownerEmail: string;
@@ -40,6 +41,7 @@ function isUniqueConstraintError(error: unknown) {
 
 export async function submitVideoGeneration({
   transaction,
+  outputProjectIds,
   payload,
   ownerEmail,
   apiKeyId = null,
@@ -80,7 +82,10 @@ export async function submitVideoGeneration({
     ? payload
     : applyUploadedGenerationInputAssets({ ...payload, initImage: trimmedInitImage }, uploaded);
   try {
-    const record = transaction
+    const record = outputProjectIds?.length
+      ? await createVideoGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot,
+          inputAssetRefs ?? (uploaded.length ? uploaded.map(({ ref }) => ref) : undefined), cinema, transaction, outputProjectIds)
+      : transaction
       ? await createVideoGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot, inputAssetRefs, cinema, transaction)
       : cinema
       ? await createVideoGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot, inputAssetRefs ?? (uploaded.length ? uploaded.map(({ ref }) => ref) : undefined), cinema)

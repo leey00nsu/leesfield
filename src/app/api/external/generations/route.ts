@@ -20,9 +20,9 @@ import { hasPlatformPermission } from "@/shared/api/platform-permissions";
 import { resolveExternalPromptPreset } from "@/server/external-api/prompt-preset-reference";
 import { PromptPresetError } from "@/server/prompt-presets/prompt-preset-errors";
 import { submitImageGeneration } from "@/server/image-generation/image-generation-submission";
-import { createMockVideoGenerationWithLimit } from "@/server/video-generation/video-generation-store";
-import { createMockAudioGenerationWithLimit } from "@/server/audio-generation/audio-generation-store";
-import { startGenerationWorker } from "@/server/generation-worker/generation-worker";
+import { submitVideoGeneration } from "@/server/video-generation/video-generation-submission";
+import { submitAudioGeneration } from "@/server/audio-generation/audio-generation-submission";
+import { AssetOrganizationNotFoundError } from "@/server/media-assets/media-asset-errors";
 import { admitSubmission } from "@/server/generation-admission/admitted-submission";
 import { finalizeSubmission } from "@/server/generation-admission/submission-ledger";
 import { getGeneration } from "@/server/image-generation/image-generation-store";
@@ -73,6 +73,10 @@ async function postHandler(request: Request) {
       return buildErrorResponse("INVALID_REQUEST", 400);
     }
     const { body, uploads } = input;
+    const projectIds = body.projectIds?.length ? [...body.projectIds].sort() : undefined;
+    if (projectIds && !hasPlatformPermission(auth.permissions, "assets:update")) {
+      return buildErrorResponse("PLATFORM_PERMISSION_REQUIRED", 403);
+    }
     if (body.promptPreset && !hasPlatformPermission(auth.permissions, "presets:read")) {
       return buildErrorResponse("PLATFORM_PERMISSION_REQUIRED", 403);
     }
@@ -108,11 +112,16 @@ async function postHandler(request: Request) {
       request,
       ownerEmail: auth.ownerEmail,
       apiKeyId: auth.apiKeyId,
-      payload: { type: body.type, model: body.model, params: payload },
+      payload: { type: body.type, model: body.model, params: payload, ...(projectIds ? { projectIds } : {}) },
+      ...(projectIds ? { projectIds } : {}),
       providerKey: model.key ?? model.id,
       modelKey: model.key,
       modelType: body.type,
+    }).catch(error => {
+      if (error instanceof AssetOrganizationNotFoundError) return { kind: "project-not-found" } as const;
+      throw error;
     });
+    if (admitted.kind === "project-not-found") return buildErrorResponse("ASSET_ORGANIZATION_NOT_FOUND", 404);
     if (admitted.kind === "model-unavailable")
       return buildErrorResponse("MODEL_NOT_FOUND", 404);
     if (admitted.kind === "conflict")
@@ -138,31 +147,17 @@ async function postHandler(request: Request) {
       );
     }
     try {
-      let record;
-      if (body.type === "image")
-        ({ record } = await submitImageGeneration({
-          payload: payload as ImageGenerationFormValues,
-          ownerEmail: auth.ownerEmail,
-          apiKeyId: auth.apiKeyId,
-          requestId: admitted.requestId,
-        }));
-      else {
-        startGenerationWorker();
-        ({ record } =
-          body.type === "video"
-            ? await createMockVideoGenerationWithLimit(
-                payload as VideoGenerationFormValues,
-                auth.ownerEmail,
-                auth.apiKeyId,
-                admitted.requestId,
-              )
-              : await createMockAudioGenerationWithLimit(
-                payload as AudioGenerationFormValues,
-                auth.ownerEmail,
-                auth.apiKeyId,
-                admitted.requestId,
-              ));
-    }
+      const submission = {
+        ownerEmail: auth.ownerEmail,
+        apiKeyId: auth.apiKeyId,
+        requestId: admitted.requestId,
+        ...(projectIds ? { outputProjectIds: projectIds } : {}),
+      };
+      const { record } = body.type === "image"
+        ? await submitImageGeneration({ ...submission, payload: payload as ImageGenerationFormValues })
+        : body.type === "video"
+          ? await submitVideoGeneration({ ...submission, payload: payload as VideoGenerationFormValues })
+          : await submitAudioGeneration({ ...submission, payload: payload as AudioGenerationFormValues });
     await finalizeSubmission(admitted.requestId, "submitted");
     return jsonWithNoStore(
         externalGenerationResponseSchema.parse({
@@ -171,7 +166,7 @@ async function postHandler(request: Request) {
           status: record.status,
           progress: record.progress,
           createdAt: record.createdAt,
-          finishedAt: "finishedAt" in record ? record.finishedAt : null,
+          finishedAt: record.finishedAt ?? null,
         }),
       );
     } catch (error) {

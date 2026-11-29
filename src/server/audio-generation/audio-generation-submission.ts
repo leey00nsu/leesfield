@@ -15,6 +15,7 @@ import { createAudioGenerationRecord } from "./audio-generation-repository";
 
 export type SubmitAudioGenerationInput = {
   transaction?: Prisma.TransactionClient;
+  outputProjectIds?: string[];
   payload: AudioGenerationFormValues;
   ownerEmail: string;
   apiKeyId?: string | null;
@@ -39,6 +40,7 @@ function isUniqueConstraintError(error: unknown) {
 
 export async function submitAudioGeneration({
   transaction,
+  outputProjectIds,
   payload,
   ownerEmail,
   apiKeyId = null,
@@ -79,7 +81,10 @@ export async function submitAudioGeneration({
     ? payload
     : applyUploadedGenerationInputAssets({ ...payload, inputAudio: trimmedInputAudio }, uploaded);
   try {
-    const record = transaction
+    const record = outputProjectIds?.length
+      ? await createAudioGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot,
+          inputAssetRefs ?? (uploaded.length ? uploaded.map(({ ref }) => ref) : undefined), transaction, outputProjectIds)
+      : transaction
       ? await createAudioGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot, inputAssetRefs, transaction)
       : graphNodeId || requestSnapshot
       ? await createAudioGenerationRecord(

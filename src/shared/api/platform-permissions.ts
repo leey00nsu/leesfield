@@ -6,7 +6,7 @@ export const apiOperationPermissions = [
   "presets:read", "presets:create", "presets:update", "presets:delete",
   "monitoring:read", "models:manage", "monitoring:read-all",
   "spaces:read", "spaces:create", "spaces:update", "spaces:delete", "spaces:execute",
-  "assets:read", "assets:upload",
+  "assets:read", "assets:upload", "assets:update", "assets:manage-projects",
 ] as const;
 export type ApiOperationPermission = (typeof apiOperationPermissions)[number];
 const legacyPermissions = ["platform:read", "platform:write", "platform:admin"] as const;
@@ -82,6 +82,11 @@ export const externalOperationPermissions: Record<string, ApiOperationPermission
   "GET /api/external/spaces/{spaceId}/nodes/{nodeId}/output": "spaces:read",
   "GET /api/external/assets": "assets:read",
   "GET /api/external/assets/{assetId}": "assets:read",
+  "PATCH /api/external/assets/{assetId}": "assets:update",
+  "GET /api/external/assets/projects": "assets:read",
+  "POST /api/external/assets/projects": "assets:manage-projects",
+  "PATCH /api/external/assets/projects/{projectId}": "assets:manage-projects",
+  "DELETE /api/external/assets/projects/{projectId}": "assets:manage-projects",
   "POST /api/external/assets/uploads": "assets:upload",
   "PUT /api/external/assets/uploads/{uploadId}/content": "assets:upload",
   "POST /api/external/assets/uploads/{uploadId}/confirm": "assets:upload",

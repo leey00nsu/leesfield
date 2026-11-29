@@ -25,6 +25,7 @@ function mapRecord(
     ? {
         audios: audios.map((audio) => ({
           url: audio.url,
+          ...(audio.assetId ? { assetId: audio.assetId } : {}),
           durationSec: audio.durationSec ?? undefined,
         })),
       }

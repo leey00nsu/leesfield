@@ -82,7 +82,7 @@
     "lucide-react": "^0.562.0",
     "mediabunny": "1.31.0",
     "motion": "^12.38.0",
-    "next": "16.4.1",
+    "next": "16.4.5",
     "next-intl": "4.14.5",
     "openapi3-ts": "^4.1.2",
     "pg": "^8.16.3",

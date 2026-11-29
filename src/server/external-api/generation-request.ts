@@ -65,7 +65,7 @@ export async function readExternalGenerationRequest(request: Request) {
           typeof value !== "string"
         )
           throw new ExternalRequestError("INVALID_FORM_DATA");
-        if (key === "dynamicParams" || key === "promptPreset") {
+        if (key === "dynamicParams" || key === "promptPreset" || key === "projectIds") {
           try {
             values[key] = JSON.parse(value);
           } catch {

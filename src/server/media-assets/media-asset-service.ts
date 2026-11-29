@@ -360,6 +360,7 @@ export function createMediaAssetService(
 
     async createUpload(ownerEmail: string, body: unknown): Promise<MediaUploadSessionDto> {
       const input = parse(() => createMediaUploadSchema.parse(body));
+      if (input.projectIds?.length) await repository.requireUploadProjects(ownerEmail, input.projectIds);
       if (!isAllowedMediaMimeType(input.intendedType, input.declaredMimeType)) {
         throw new MediaVerificationError("MEDIA_MIME_MISMATCH");
       }

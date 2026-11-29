@@ -65,6 +65,7 @@ const session: MediaUploadSessionRecord = {
   storageFileName: null,
   declaredMimeType: "image/png",
   declaredBytes: BigInt(33),
+  outputProjectIds: [],
   storageProvider: "leemage",
   storageObjectId: "file_1",
   storageObjectName: "project/file_1.png",

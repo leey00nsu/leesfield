@@ -28,6 +28,7 @@ function mapRecord(
     ? {
         videos: videos.map((video) => ({
           url: video.url,
+          ...(video.assetId ? { assetId: video.assetId } : {}),
           width: video.width ?? undefined,
           height: video.height ?? undefined,
           durationSec: video.durationSec ?? undefined,

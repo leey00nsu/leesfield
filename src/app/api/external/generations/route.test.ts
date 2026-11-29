@@ -21,13 +21,13 @@ vi.mock("@/server/image-generation/image-generation-store", () => ({
   getGeneration: async () => null,
 }));
 vi.mock("@/server/audio-generation/audio-generation-store", () => ({
-  createMockAudioGenerationWithLimit: mocks.audio,
   getAudioGeneration: async () => null,
 }));
 vi.mock("@/server/video-generation/video-generation-store", () => ({
-  createMockVideoGenerationWithLimit: mocks.video,
   getVideoGeneration: async () => null,
 }));
+vi.mock("@/server/audio-generation/audio-generation-submission", () => ({ submitAudioGeneration: mocks.audio }));
+vi.mock("@/server/video-generation/video-generation-submission", () => ({ submitVideoGeneration: mocks.video }));
 vi.mock("@/server/generation-worker/generation-worker", () => ({
   startGenerationWorker: mocks.start,
 }));
@@ -66,6 +66,25 @@ beforeEach(() => {
     });
 });
 describe("unified generation POST", () => {
+  it("normalizes project membership for retries and parses JSON arrays in multipart", async () => {
+    const input = { type: "image", model: "image-private-id", dynamicParams: { text: "project" } };
+    expect((await POST(request({ ...input, projectIds: ["b", "a"] }))).status).toBe(403);
+    mocks.auth.mockResolvedValue({ ownerEmail: "owner", apiKeyId: "key",
+      permissions: ["access:custom", "generations:create", "assets:update"] });
+    const form = new FormData();
+    form.set("type", input.type);
+    form.set("model", input.model);
+    form.set("dynamicParams", JSON.stringify(input.dynamicParams));
+    form.set("projectIds", '["b","a"]');
+    const first = await POST(new Request("http://localhost/api/external/generations", {
+      method: "POST", headers: { "Idempotency-Key": "project-retry" }, body: form,
+    }));
+    expect(first.status).toBe(200);
+    expect(mocks.image).toHaveBeenCalledWith(expect.objectContaining({ outputProjectIds: ["a", "b"] }));
+    expect((await POST(requestWithKey({ ...input, projectIds: ["a", "b"] }, "project-retry"))).status).toBe(200);
+    expect((await POST(requestWithKey({ ...input, projectIds: ["a"] }, "project-retry"))).status).toBe(409);
+    expect(mocks.image).toHaveBeenCalledOnce();
+  });
   const preset = { key: "custom", revision: 2, name: "Custom", modality: "image", prompt: "template",
     builtinRevision: null, requiredInputs: { referenceImageCount: 0 }, recommendedParameters: {}, isActive: true };
   const presetBody = { type: "image", model: "image-private-id", dynamicParams: { text: "expanded client prompt", seed: 0 }, promptPreset: { key: "custom", revision: 2 } };
@@ -156,8 +175,7 @@ describe("unified generation POST", () => {
         createdAt:"2026-10-15T00:00:00Z", finishedAt:null,
       });
       const fn = mocks[type];
-      const payload =
-        type === "image" ? fn.mock.calls[0][0].payload : fn.mock.calls[0][0];
+      const { payload } = fn.mock.calls[0][0];
       expect(payload.model).toBe(type + "-private-key");
       expect(payload).not.toHaveProperty("promptPreset");
       expect(payload.dynamicParams).toMatchObject({
@@ -165,18 +183,11 @@ describe("unified generation POST", () => {
         seed: 0,
         enabled: false,
       });
-      if (type === "image")
-        expect(fn.mock.calls[0][0]).toMatchObject({
+      expect(fn.mock.calls[0][0]).toMatchObject({
           ownerEmail: "owner",
           apiKeyId: "key",
           requestId: expect.any(String),
-        });
-      else
-        expect(fn.mock.calls[0].slice(1)).toEqual([
-          "owner",
-          "key",
-          expect.any(String),
-        ]);
+      });
     },
   );
   it.each([401, 403])(

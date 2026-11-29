@@ -24,6 +24,7 @@ import {
 } from "@/server/generation-request/generation-input-assets";
 import { historyMetadataFromRequest } from "@/server/history/lib/history-metadata";
 import { isCleanupClient, linkStorageCleanupToAsset } from "@/server/media-assets/media-cleanup-repository";
+import { assetProjectMembershipsForCreate } from "@/server/media-assets/asset-project-placement";
 
 export async function createImageGenerationRecord(
   requestId: string,
@@ -35,6 +36,7 @@ export async function createImageGenerationRecord(
   inputAssetRefs?: readonly GenerationInputAssetRef[],
   cinema?: CinemaSnapshot,
   transaction?: Prisma.TransactionClient,
+  outputProjectIds?: string[],
 ) {
   const requestParams: Prisma.InputJsonValue = requestSnapshot ?? {
     dynamicParams: payload.dynamicParams ? JSON.parse(JSON.stringify(payload.dynamicParams)) : undefined,
@@ -66,6 +68,7 @@ export async function createImageGenerationRecord(
     graphNodeId,
     prompt: payload.prompt ?? "",
     requestParams: persistedRequest,
+    ...(outputProjectIds?.length ? { outputProjectIds } : {}),
     historyMetadata: historyMetadataFromRequest(persistedRequest) ?? undefined,
     modelKey: payload.model,
     aspectRatio: typeof payload.width === "number" && typeof payload.height === "number" ? `${payload.width}x${payload.height}` : null,
@@ -124,15 +127,17 @@ export async function saveImageGenerationResult(
       }
       const generation = await tx.imageGeneration.findUnique({
         where: { id: generationId },
-        select: { ownerEmail: true, requestId: true },
+        select: { ownerEmail: true, requestId: true, outputProjectIds: true },
       });
       if (!generation?.ownerEmail) throw new Error("GENERATION_OWNER_REQUIRED");
+      const projectMemberships = await assetProjectMembershipsForCreate(tx, generation.ownerEmail, generation.outputProjectIds);
       await tx.imageGenerationImage.deleteMany({ where: { generationId } });
       if (artifacts?.length) {
         for (const artifact of artifacts) {
           const asset = await tx.mediaAsset.create({
             data: {
               ownerEmail: generation.ownerEmail,
+              ...(projectMemberships ? { projectMemberships } : {}),
               type: "image",
               origin: "generation",
               storageProvider: artifact.storageProvider,
@@ -183,11 +188,22 @@ export async function saveImageGenerationResult(
 
   if (artifacts?.length) {
     await inQueueDomainTransaction(transaction, async tx => {
-      const generation = await tx.imageGeneration.update({where: {id: generationId}, data: {status, progress, errorMessage: errorMessage ?? null}, select: {ownerEmail: true, requestId: true}});
+      const generation = await tx.imageGeneration.update({where: {id: generationId}, data: {status, progress, errorMessage: errorMessage ?? null}, select: {ownerEmail: true, requestId: true, outputProjectIds: true}});
       if (!generation.ownerEmail) throw new Error("GENERATION_OWNER_REQUIRED");
+      const projectMemberships = await assetProjectMembershipsForCreate(tx, generation.ownerEmail, generation.outputProjectIds);
       await tx.imageGenerationImage.deleteMany({where: {generationId}});
       for (const artifact of artifacts) {
-        const asset = await tx.mediaAsset.create({data: {ownerEmail: generation.ownerEmail, type: "image", origin: "generation", storageProvider: artifact.storageProvider, storageObjectId: artifact.storageObjectId, storageUrl: artifact.storageUrl, mimeType: artifact.mimeType, bytes: BigInt(artifact.bytes), width: artifact.width, height: artifact.height, imageVariants: parseImageVariants(artifact.imageVariants) ?? undefined}, select: {id: true}});
+        const asset = await tx.mediaAsset.create({
+          data: {
+            ownerEmail: generation.ownerEmail, type: "image", origin: "generation",
+            storageProvider: artifact.storageProvider, storageObjectId: artifact.storageObjectId,
+            storageUrl: artifact.storageUrl, mimeType: artifact.mimeType, bytes: BigInt(artifact.bytes),
+            width: artifact.width, height: artifact.height,
+            imageVariants: parseImageVariants(artifact.imageVariants) ?? undefined,
+            ...(projectMemberships ? { projectMemberships } : {}),
+          },
+          select: { id: true },
+        });
         if (isCleanupClient(tx)) {
           await linkStorageCleanupToAsset(tx, {
             ownerEmail: generation.ownerEmail,

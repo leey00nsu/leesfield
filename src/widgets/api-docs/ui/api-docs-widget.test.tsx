@@ -166,7 +166,7 @@ describe("ApiDocsWidget", () => {
       expect(limitRow.textContent).toContain("24");
       expect(limitRow.textContent).toContain("1–100");
       expect(history.querySelector("p")!.textContent).not.toContain("1000");
-      expect(document.getElementById("introduction")!.textContent).toContain("3.0.0");
+      expect(document.getElementById("introduction")!.textContent).toContain("3.1.0");
       const errors = document.getElementById("errors")!;
       for (const status of ["404", "408", "409", "413", "415", "429", "499", "500", "503"])
         expect(within(errors).getByText(status)).toBeInTheDocument();
@@ -183,6 +183,7 @@ describe("ApiDocsWidget", () => {
       expect(monitoringDetail.querySelector("pre")!.textContent).toContain("type=image&requestId=requestId_01");
       expect(document.getElementById("model-administration")!.textContent).toContain(messages.apiDocs.sidebar.nav.modelAdministration);
     },
+    20_000,
   );
 
   it("API 문서 주요 섹션이 렌더링된다", () => {

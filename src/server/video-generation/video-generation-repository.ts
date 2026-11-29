@@ -23,6 +23,7 @@ import {
 import { historyMetadataFromRequest } from "@/server/history/lib/history-metadata";
 import type { GeneratedMediaArtifact } from "@/server/media-assets/generated-media-artifact";
 import { isCleanupClient, linkStorageCleanupToAsset } from "@/server/media-assets/media-cleanup-repository";
+import { assetProjectMembershipsForCreate } from "@/server/media-assets/asset-project-placement";
 
 export async function createVideoGenerationRecord(
   requestId: string,
@@ -34,6 +35,7 @@ export async function createVideoGenerationRecord(
   inputAssetRefs?: readonly GenerationInputAssetRef[],
   cinema?: CinemaSnapshot,
   transaction?: Prisma.TransactionClient,
+  outputProjectIds?: string[],
 ) {
   const requestParams: Prisma.InputJsonValue = requestSnapshot ?? {
     dynamicParams: payload.dynamicParams ? JSON.parse(JSON.stringify(payload.dynamicParams)) : undefined,
@@ -63,6 +65,7 @@ export async function createVideoGenerationRecord(
     graphNodeId,
     prompt: payload.prompt ?? "",
     requestParams: persistedRequest,
+    ...(outputProjectIds?.length ? { outputProjectIds } : {}),
     historyMetadata: historyMetadataFromRequest(persistedRequest) ?? undefined,
     modelKey: payload.model,
     status: "pending" as const,
@@ -123,14 +126,16 @@ export async function saveVideoGenerationResult(
       }
       const generation = await tx.videoGeneration.findUnique({
         where: { id: generationId },
-        select: { ownerEmail: true, requestId: true },
+        select: { ownerEmail: true, requestId: true, outputProjectIds: true },
       });
       if (!generation?.ownerEmail) throw new Error("GENERATION_OWNER_REQUIRED");
+      const projectMemberships = await assetProjectMembershipsForCreate(tx, generation.ownerEmail, generation.outputProjectIds);
       await tx.videoGenerationVideo.deleteMany({ where: { generationId } });
       for (const artifact of artifacts) {
         const asset = await tx.mediaAsset.create({
           data: {
             ownerEmail: generation.ownerEmail,
+            ...(projectMemberships ? { projectMemberships } : {}),
             type: "video",
             origin: "generation",
             storageProvider: artifact.storageProvider,

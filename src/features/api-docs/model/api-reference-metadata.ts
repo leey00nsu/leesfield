@@ -85,10 +85,16 @@ export function applyApiReferenceMetadata(document: OpenApiDocument, translation
           bodyBytes: generationBodyLimitBytes, bodyTimeoutMs: bodyReadTimeoutMs,
           files: maxExternalFiles, fileBytes: maxExternalFileBytes, totalFileBytes: maxExternalTotalFileBytes,
         };
-        if (!translations) operation["x-usage-notes"] = ["Use the model input schema to build dynamicParams."];
+        if (!translations) operation["x-usage-notes"] = ["Use the model input schema to build dynamicParams. Set projectIds to assign each saved output to those projects. In multipart requests, send projectIds as a JSON array string."];
+      }
+      if (method === "post" && (path === "/api/external/generations" || path === "/api/external/assets/uploads")) {
+        operation["x-conditional-permissions"] = [
+          ...(operation["x-conditional-permissions"] ?? []),
+          { field: "projectIds", permission: "assets:update", condition: "nonempty" },
+        ];
       }
       if (path === "/api/external/generations/{requestId}" && !note)
-        operation["x-usage-notes"] = ["Use the same account and API key that created the job."];
+        operation["x-usage-notes"] = ["Use the same account and API key that created the job. Each saved output includes its assetId when available."];
       if (path.startsWith("/api/external/monitoring/")) {
         operation["x-conditional-permissions"] = [{ field: "scope", permission: "monitoring:read-all", condition: "all" }];
         if (operation.parameters?.some((p) => !("$ref" in p) && p.name === "from"))

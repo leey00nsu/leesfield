@@ -2,9 +2,11 @@ import { z } from "zod";
 import type { OpenAPIRegistry, RouteConfig } from "@asteasolutions/zod-to-openapi";
 import { errorResponseSchema } from "@/shared/api/external-contract";
 import { externalSpaceCreateSchema, externalSpaceUpdateSchema, externalSpaceSchema, externalSpacesResponseSchema, externalSpaceListQuerySchema, externalExecuteNodeSchema, spaceCapabilitiesResponseSchema, externalSpaceModelsQuerySchema, spaceModelsResponseSchema, spaceModelInputResponseSchema } from "@/shared/api/spaces-contract";
-import { externalAssetsQuerySchema, externalAssetsResponseSchema, externalAssetResponseSchema, externalAssetUploadSchema, externalUploadResponseSchema, externalUploadConfirmSchema, externalUploadedResponseSchema } from "@/shared/api/assets-contract";
+import { externalAssetsQuerySchema, externalAssetsResponseSchema, externalAssetResponseSchema, externalAssetUploadSchema, externalUploadResponseSchema, externalUploadConfirmSchema, externalUploadedResponseSchema, externalAssetProjectResponseSchema, externalAssetProjectsResponseSchema } from "@/shared/api/assets-contract";
 import { externalExecutionQuerySchema, externalExecutionResponseSchema, externalExecutionsResponseSchema, externalAssistantSelectionSchema, externalNodeOutputResponseSchema, externalIdempotencyKeySchema } from "@/shared/api/space-executions-contract";
 import { canonicalNodeSchema } from "@/shared/generation-graph/canonical-graph";
+import { createAssetProjectSchema, updateAssetProjectSchema } from "@/shared/media-assets/asset-project-contract";
+import { deleteAssetOrganizationSchema, updatePublicAssetMetadataSchema } from "@/shared/media-assets/asset-organization-contract";
 
 export function registerSpacesApi(registry: OpenAPIRegistry, security: RouteConfig["security"]) {
   // The runtime config is arbitrary JSON validated against each registry kind.
@@ -33,7 +35,7 @@ export function registerSpacesApi(registry: OpenAPIRegistry, security: RouteConf
     503: { ...error("Rate limit storage or service unavailable"), headers: retryHeaders },
   };
   function add(method: RouteConfig["method"], path: string, description: string, output: z.ZodType | null,
-    options: { input?: z.ZodType; query?: z.ZodObject; status?: number; binary?: boolean; errors?: Record<number, string> } = {}) {
+    options: { input?: z.ZodType; example?: Record<string, unknown>; query?: z.ZodObject; status?: number; binary?: boolean; errors?: Record<number, string> } = {}) {
     const isExecution = method === "post" && path.endsWith("/executions");
     const params = Object.fromEntries([...path.matchAll(/{([^}]+)}/g)].map(match => [match[1], z.string().min(1)]));
     registry.registerPath({
@@ -43,7 +45,7 @@ export function registerSpacesApi(registry: OpenAPIRegistry, security: RouteConf
         ...(options.query ? { query: options.query } : {}),
         ...(isExecution ? { headers: z.object({ "Idempotency-Key": externalIdempotencyKeySchema.optional().describe("Optional, trim then 1–128 visible ASCII characters; invalid values return 400. Scoped to owner, API key, space and node. Retained until node/space deletion, including failed/cancelled jobs. Same original body replays after graph changes; different body returns 409.") }) } : {}),
         ...(options.input ? { body: { required: true, content: {
-          [options.binary ? "application/octet-stream" : "application/json"]: { schema: options.input },
+          [options.binary ? "application/octet-stream" : "application/json"]: { schema: options.input, ...(options.example ? { example: options.example } : {}) },
         }, description: options.binary ? "Raw file bytes. Use the returned upload URL (including target) and declared MIME as Content-Type. Never JSON-encode file contents." : "Graph PUT up to 8388608 bytes; other JSON bodies up to 1048576 bytes." } } : {}),
       },
       responses: {
@@ -77,7 +79,26 @@ export function registerSpacesApi(registry: OpenAPIRegistry, security: RouteConf
   const assets = "/api/external/assets";
   add("get", assets, "Search completed assets.", externalAssetsResponseSchema, { query: externalAssetsQuerySchema });
   add("get", assets + "/{assetId}", "Get an asset and usable URL.", externalAssetResponseSchema, { errors: { 404: "MEDIA_ASSET_NOT_FOUND" } });
-  add("post", assets + "/uploads", "Create a file upload URL.", externalUploadResponseSchema, { input: externalAssetUploadSchema, status: 201, errors: { 413: "MEDIA_FILE_TOO_LARGE or MEDIA_QUOTA_EXCEEDED", 422: "MEDIA_MIME_MISMATCH" } });
+  const projects = assets + "/projects";
+  const project = projects + "/{projectId}";
+  add("patch", assets + "/{assetId}", "Update asset metadata and project membership.", externalAssetResponseSchema, {
+    input: updatePublicAssetMetadataSchema, example: { expectedVersion: 1, projectIds: ["project-id"], starred: true },
+    errors: { 404: "Owned asset or project not found", 409: "Asset version or reference ID conflict" },
+  });
+  add("get", projects, "List owned asset projects and their parent IDs.", externalAssetProjectsResponseSchema);
+  add("post", projects, "Create an asset project.", externalAssetProjectResponseSchema, {
+    input: createAssetProjectSchema, example: { name: "Product shots" },
+    status: 201, errors: { 404: "Owned parent project or cover asset not found", 409: "Project name or depth conflict" },
+  });
+  add("patch", project, "Update, move or set the cover of an asset project.", externalAssetProjectResponseSchema, {
+    input: updateAssetProjectSchema, example: { expectedVersion: 1, name: "Product photos" },
+    errors: { 404: "Owned project, parent or cover asset not found", 409: "Project version, name or hierarchy conflict" },
+  });
+  add("delete", project, "Delete a project and move its direct children up one level.", null, {
+    input: deleteAssetOrganizationSchema, example: { expectedVersion: 1 },
+    status: 204, errors: { 404: "Owned project not found", 409: "Project version or child name conflict" },
+  });
+  add("post", assets + "/uploads", "Create a file upload URL.", externalUploadResponseSchema, { input: externalAssetUploadSchema, status: 201, errors: { 404: "Owned project not found", 413: "MEDIA_FILE_TOO_LARGE or MEDIA_QUOTA_EXCEEDED", 422: "MEDIA_MIME_MISMATCH" } });
   add("put", assets + "/uploads/{uploadId}/content", "Transfer a file to the issued URL.", externalUploadedResponseSchema, {
     input: z.string().openapi({ type: "string", format: "binary" }), binary: true,
     query: z.object({ target: z.string().min(1).describe("Use the exact target from the issued upload URL.") }),

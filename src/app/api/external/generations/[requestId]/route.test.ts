@@ -31,7 +31,7 @@ describe("unified generation status", () => {
     async (type) => {
       const result = {
         [type === "image" ? "images" : type === "video" ? "videos" : "audios"]:
-          [{ url: "https://example.com/result" }],
+          [{ url: "https://example.com/result", assetId: "asset-id" }, { url: "https://example.com/legacy" }],
       };
       mocks[type].mockResolvedValue({
         id: "job",
