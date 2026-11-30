@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,10 +13,11 @@ const MAX_BYTES = 64 * 1024 * 1024;
 
 // A file transport fixture, not a substitute for the app/media service. Files
 // are decoded and transformed with sharp; the app still inspects the bytes.
-export async function startLocalStorage() {
+export async function startLocalStorage({ browserHttps = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "leesfield-storage-"));
   const token = randomBytes(32).toString("hex"), projectId = randomUUID();
   const origin = `https://storage-${randomUUID()}.r2.cloudflarestorage.com`, files = new Map();
+  const delayedVideoReads = new Map();
   const counters = { presign: 0, put: 0, confirm: 0, read: 0, delete: 0, rejected: 0 };
   const objectUrl = (id, part = "original") => `${origin}/objects/${token}/${id}/${part}`;
   const fail = (response, status) => { counters.rejected++; response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify({ message: "Isolated storage request rejected" })); };
@@ -24,7 +27,7 @@ export async function startLocalStorage() {
     return Buffer.concat(chunks);
   }
   const json = (response, value) => response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
-  const server = createServer(async (request, response) => {
+  async function handle(request, response) {
     // These are small loopback test transfers. End the socket with the response
     // so the browser's HTTP agent cannot race the server's idle-socket expiry.
     // Actual bytes/status failures still propagate; no request is retried.
@@ -50,6 +53,8 @@ export async function startLocalStorage() {
         }
         if (!["GET", "HEAD"].includes(request.method)) return fail(response, 405);
         if (!file.confirmed || (part !== "original" && !file.parts[part])) return fail(response, 404);
+        const readStatus = url.searchParams.get("spacesE2eReadStatus");
+        if (readStatus) return json(response, { state: delayedVideoReads.get(`${id}/${readStatus}`) ?? null });
         const value = part === "original" ? { path: join(directory, id), mimeType: file.input.contentType } : file.parts[part];
         const bytes = await readFile(value.path); counters.read++;
         response.setHeader("Content-Type", value.mimeType);
@@ -62,7 +67,22 @@ export async function startLocalStorage() {
           response.setHeader("Content-Range", `bytes ${start}-${end}/${bytes.length}`);
         }
         response.setHeader("Content-Length", end - start + 1);
-        response.writeHead(request.headers.range ? 206 : 200).end(request.method === "HEAD" ? undefined : bytes.subarray(start, end + 1)); return;
+        response.writeHead(request.headers.range ? 206 : 200);
+        const contents = request.method === "HEAD" ? undefined : bytes.subarray(start, end + 1);
+        const delayedRead = url.searchParams.get("spacesE2eDelayBody");
+        if (request.socket.encrypted && contents && delayedRead && file.input.contentType.startsWith("video/")) {
+          const readKey = `${id}/${delayedRead}`;
+          delayedVideoReads.set(readKey, "pending");
+          response.flushHeaders();
+          const timer = setTimeout(() => response.end(contents), 10_000);
+          response.once("close", () => {
+            clearTimeout(timer);
+            delayedVideoReads.set(readKey, response.writableFinished ? "completed" : "cancelled");
+          });
+          return;
+        }
+        response.end(contents);
+        return;
       }
       if (request.headers.authorization !== `Bearer ${token}` || request.headers["x-spaces-storage-token"] !== token) return fail(response, 403);
       const base = `/api/v1/projects/${projectId}`;
@@ -105,10 +125,36 @@ export async function startLocalStorage() {
       }
       return fail(response, 404);
     } catch { if (!response.headersSent) fail(response, 500); else response.destroy(); }
-  });
-  try { await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); }); }
-  catch (error) { await rm(directory, { recursive: true, force: true }); throw error; }
-  return { origin, token, projectId, url: `http://127.0.0.1:${server.address().port}`, snapshot: () => ({ ...counters }),
-    async close() { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(directory, { recursive: true, force: true }); },
+  }
+  const server = createServer(handle);
+  let httpsServer;
+  function listen(listener) {
+    return new Promise((resolve, reject) => {
+      listener.once("error", reject);
+      listener.listen(0, "127.0.0.1", resolve);
+    });
+  }
+  async function close() {
+    await Promise.all([server, httpsServer].filter(listener => listener?.listening).map(listener => new Promise((resolve, reject) => {
+      listener.close(error => error ? reject(error) : resolve());
+      listener.closeAllConnections();
+    })));
+    await rm(directory, { recursive: true, force: true });
+  }
+  try {
+    if (browserHttps) {
+      const key = join(directory, "browser.key"), cert = join(directory, "browser.crt");
+      execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert,
+        "-days", "1", "-subj", "/CN=localhost"], { timeout: 30_000, stdio: "ignore" });
+      httpsServer = createHttpsServer({ key: await readFile(key), cert: await readFile(cert) }, handle);
+      await listen(httpsServer);
+    }
+    await listen(server);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { origin, token, projectId, url: `http://127.0.0.1:${server.address().port}`, browserPort: httpsServer?.address().port,
+    snapshot: () => ({ ...counters }), close,
   };
 }

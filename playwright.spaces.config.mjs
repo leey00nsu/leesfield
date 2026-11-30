@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
 import { resolveSpacesWorkerBudget } from "./scripts/spaces/worker-budget.mjs";
+import { localStorageConfiguration } from "./scripts/spaces/local-storage-transport.mjs";
 
 import { tierGrep } from "./scripts/spaces/e2e-tiers.mjs";
 
@@ -14,6 +15,13 @@ if (new URL(baseURL).port === "3000") {
 if (startServer) process.env.NODE_STUDIO_E2E_MOCK_GENERATION = "1";
 const { workers } = await resolveSpacesWorkerBudget(process.env);
 if (!Number.isInteger(workers) || workers < 1 || workers > 4) throw new Error("SPACES_E2E_WORKERS must be between 1 and 4");
+const localStorage = localStorageConfiguration(process.env);
+let launchOptions;
+if (localStorage) {
+  const port = Number(process.env.SPACES_E2E_LOCAL_STORAGE_BROWSER_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Missing isolated browser storage port");
+  launchOptions = { args: [`--host-resolver-rules=MAP ${localStorage.origin.hostname} 127.0.0.1:${port}`] };
+}
 
 export default defineConfig({
   testDir: "./scripts/spaces/e2e",
@@ -38,6 +46,7 @@ export default defineConfig({
     channel: "chrome",
     headless: process.env.E2E_HEADFUL !== "1",
     ignoreHTTPSErrors: true,
+    launchOptions,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

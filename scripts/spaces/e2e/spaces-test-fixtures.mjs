@@ -4,7 +4,6 @@ import path from "node:path";
 import { test as base, expect } from "@playwright/test";
 import { sealData } from "iron-session";
 import { createHmrDiagnostics } from "../hmr-diagnostics.mjs";
-import { routeStorage } from "./storage-route.mjs";
 
 const nativeClipboard = /canvas clipboard,|Assistant shows references,/;
 // Three cases share the native clipboard. Allow two earlier cases to use their
@@ -19,9 +18,8 @@ export const test = base.extend({
     page.on("websocket", socket => socket.on("framereceived", ({ payload }) => diagnostics.message(payload)));
     try { await run(page); }
     finally {
-      // page's base fixture closes before context's teardown. Drain while the
-      // page and its server-side request interception are both still alive.
-      await page.context().unrouteAll({ behavior: "wait" });
+      // Complete test-only app routes while the page is still alive.
+      await page.unrouteAll({ behavior: "wait" });
     }
     const { connections, navigations, reloads, restarts } = diagnostics.snapshot();
     testInfo.annotations.push({ type: "hmr-counters", description: JSON.stringify({ connections, navigations, reloads, restarts }) });
@@ -32,7 +30,6 @@ export const test = base.extend({
   // Every test gets a normal signed session, so settings, list results and
   // owner-wide admission limits cannot leak between parallel browser contexts.
   context: async ({ context }, run, testInfo) => {
-    await routeStorage(context);
     const password = process.env.SESSION_PASSWORD;
     if (!password || password.length < 32) throw new Error("Spaces E2E needs the isolated server's SESSION_PASSWORD");
     const adminEmail = `spaces-e2e-${testInfo.parallelIndex}-${randomUUID()}@localhost`;
@@ -41,12 +38,7 @@ export const test = base.extend({
       await context.addCookies([{ name: "leesfield_session", value: await sealData({ isLoggedIn: true, adminEmail }, { password }),
         url: testInfo.project.use.baseURL, httpOnly: true, sameSite: "Lax" }]);
     }
-    try { await run(context); }
-    finally {
-      // A video reload can leave a file route in flight at test completion.
-      // Finish those handlers before Playwright disposes the request context.
-      await context.unrouteAll({ behavior: "wait" });
-    }
+    await run(context);
   },
   // An explicit fixture timeout excludes acquisition/cleanup from the existing
   // test execution timeout; time spent in run() does not consume this budget.

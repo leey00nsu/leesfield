@@ -218,7 +218,7 @@ try {
   const project = await storage.projects.create({ name: "Spaces E2E " + suffix, description: "Temporary isolated browser verification; removed after the run.", storageProvider: existing.storageProvider });
   projectId = project.id;
   } else {
-    localStorage = await metrics.phase("storage-prepare", startLocalStorage);
+    localStorage = await metrics.phase("storage-prepare", () => startLocalStorage({ browserHttps: true }));
     projectId = localStorage.projectId;
   }
   await docker(["run", "--detach", "--rm", "--name", container, "--env", "POSTGRES_DB=" + database, "--env", "POSTGRES_USER=" + database,
@@ -244,7 +244,8 @@ try {
     SPACES_E2E_MODULE_ROOT: workspace.moduleRoot, SPACES_E2E_OUTPUT_DIR: resolve(output), SPACES_E2E_WORKERS: String(workerBudget.workers),
     LEEMAGE_BASE_URL: process.env.LEEMAGE_BASE_URL || "https://leemage.leey00nsu.com",
     LEEMAGE_PROJECT_ID: projectId,
-    ...(localStorage ? { LEEMAGE_API_KEY: localStorage.token, LEEMAGE_BASE_URL: localStorage.origin, SPACES_E2E_LOCAL_STORAGE: localStorage.url, SPACES_E2E_LOCAL_TOKEN: localStorage.token } : {}),
+    ...(localStorage ? { LEEMAGE_API_KEY: localStorage.token, LEEMAGE_BASE_URL: localStorage.origin, SPACES_E2E_LOCAL_STORAGE: localStorage.url, SPACES_E2E_LOCAL_TOKEN: localStorage.token,
+      SPACES_E2E_LOCAL_STORAGE_BROWSER_PORT: String(localStorage.browserPort) } : {}),
     IMAGE_STORAGE_PROVIDER: "leemage", VIDEO_STORAGE_PROVIDER: "leemage", AUDIO_STORAGE_PROVIDER: "leemage",
     ...(storageAdmission ? { SPACES_E2E_STORAGE_GATE: storageAdmission.url, SPACES_E2E_STORAGE_TOKEN: storageAdmission.token } : {}),
     SPACES_E2E_STORAGE_PROFILE: contractProfile ? "contract" : "browser",

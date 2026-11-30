@@ -5,7 +5,8 @@ import JSZip from "jszip";
 import { deflateSync } from "node:zlib";
 
 import { test, expect } from "./spaces-test-fixtures.mjs";
-import { storageRead } from "./storage-route.mjs";
+import { storageRead } from "./storage-read.mjs";
+import { trackUploadRecovery } from "./upload-recovery.mjs";
 import { createUploadPacer } from "../upload-pacing.mjs";
 
 const WORKFLOW_PATH = "/spaces";
@@ -602,17 +603,19 @@ async function fitCanvas(page) {
   }), { intervals: [50, 100, 200], message: "Fit View must finish moving the viewport" }).toBe(true);
 }
 
-function attachErrorCapture(page) {
+function attachErrorCapture(page, uploadRecovery) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.stack ?? error.message}`));
   page.on("console", (message) => {
-    if (isConsoleError(message)) {
+    if (isConsoleError(message) && !uploadRecovery?.console(message)) {
       const source = message.location().url;
       errors.push(`console.error: ${message.text()}${source ? ` (${source})` : ""}`);
     }
   });
   page.on("response", (response) => {
-    if (response.status() >= 400) errors.push(`http ${response.status()}: ${response.request().method()} ${response.url()}`);
+    if (!uploadRecovery?.response(response) && response.status() >= 400) {
+      errors.push(`http ${response.status()}: ${response.request().method()} ${response.url()}`);
+    }
   });
   page.on("requestfailed", (request) => {
     const failure = request.failure()?.errorText ?? "unknown request failure";
@@ -622,7 +625,9 @@ function attachErrorCapture(page) {
       request.url().includes("/generation-events") ||
       (request.method() === "PUT" && /\/api\/media-assets\/uploads\/[^/]+\/content\?/.test(request.url()))
     );
-    if (!expectedCancellation) errors.push(`requestfailed: ${request.method()} ${request.url()} (${failure})`);
+    if (!expectedCancellation && !uploadRecovery?.aborted(request, failure)) {
+      errors.push(`requestfailed: ${request.method()} ${request.url()} (${failure})`);
+    }
   });
   return errors;
 }
@@ -1034,7 +1039,17 @@ test.describe("Spaces native editor Chromium regression", () => {
   });
 
   test("canvas clipboard, toolbar drop and media batches persist without stealing form shortcuts", { tag: ["@spaces-canvas", "@spaces-media", "@spaces-prompt"] }, async ({ page, context }) => {
-    const errors = attachErrorCapture(page);
+    const recovery = trackUploadRecovery(test.info().project.use.baseURL);
+    const errors = attachErrorCapture(page, recovery);
+    let rejectedWav = false;
+    await page.route("**/api/media-assets/uploads", route => {
+      const request = route.request();
+      if (!rejectedWav && request.method() === "POST" && request.postDataJSON()?.fileName === "node-banana.wav") {
+        rejectedWav = true;
+        return route.fulfill({ status: 429, headers: { "Retry-After": "1" }, json: { message: "RATE_LIMITED" } });
+      }
+      return route.fallback();
+    });
     const graph = await createWorkflowViaApi(page);
     try {
       await waitForFreshWorkflow(page, graph);
@@ -1131,7 +1146,8 @@ test.describe("Spaces native editor Chromium regression", () => {
       }
       await fitCanvas(page);
       await captureEvidenceScreenshot(page, test.info(), "t29-canvas-input");
-      expect(errors).toEqual([]);
+      expect(recovery.recovered().map(request => request.postDataJSON()?.fileName)).toContain("node-banana.wav");
+      expect([...errors, ...recovery.errors()]).toEqual([]);
     } finally { await deleteWorkflowViaApi(page, graph.id); }
   });
 
@@ -2036,10 +2052,31 @@ test.describe("Spaces native editor Chromium regression", () => {
           snapshot.edges.some((edge) => edge.sourceNodeId === sourceId && edge.targetNodeId === trimId);
       }, "Video Generation connections were not saved");
       expect(connected.edges).toHaveLength(4);
+      const resultVideo = nodeById(page, generatedResult.id).locator("video");
+      let readStatus;
+      if (process.env.SPACES_E2E_LOCAL_STORAGE) {
+        const slow = new URL(await resultVideo.evaluate(video => video.currentSrc));
+        const readId = randomUUID();
+        readStatus = new URL(slow);
+        readStatus.searchParams.set("spacesE2eReadStatus", readId);
+        slow.searchParams.set("spacesE2eDelayBody", readId);
+        const responded = page.waitForResponse(response => response.url() === slow.href);
+        await page.evaluate(src => {
+          // Keep the real media range request pending until this document is unloaded.
+          void fetch(src, { headers: { Range: "bytes=0-" } }).then(response => response.arrayBuffer()).catch(() => {});
+        }, slow.href);
+        expect((await responded).status()).toBe(206);
+        expect(await (await storageRead(page.request, readStatus.href)).json()).toEqual({ state: "pending" });
+      }
       await page.reload({ waitUntil: "domcontentloaded" });
+      if (readStatus) {
+        await expect.poll(async () => (await (await storageRead(page.request, readStatus.href)).json()).state).toBe("cancelled");
+      }
       await expect(nodeBody(page, "Video Frames")).toBeVisible();
       await expect(nodeBody(page, "Output")).toBeVisible();
       await expect(page.getByText("The canvas could not be displayed")).toHaveCount(0);
+      expect((await readWorkflowViaApi(page, graph.id)).edges).toEqual(connected.edges);
+      await expectMedia(page, generatedResult, completed.outputAssetIds[0], "video");
       expect(errors, errors.join("\n")).toEqual([]);
     } finally {
       await deleteWorkflowViaApi(page, graph.id);
