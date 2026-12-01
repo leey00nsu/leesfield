@@ -29,7 +29,8 @@ export function QueueActions({entryId,jobId,refresh}:{entryId:string;jobId:strin
     </div><p className="text-[11px] text-muted-foreground">{t("checkedAt")} <ConsoleTime value={cap.checkedAt}/></p></>}
     {operation.pending&&<div role="status" className="space-y-2 text-xs text-warning-foreground"><p>{t("pendingOperation")}</p><AppButton size="sm" variant="surface" disabled={operation.busy} onClick={()=>open(operation.pending!.action)}>{t("retrySameOperation")}</AppButton></div>}
     <AppDialog open={selected!==null} onOpenChange={next=>{if(!next&&!operation.busy)setSelected(null);}}>
-      <AppDialogContent size="sm" showCloseButton={!operation.busy}>
+      {/* The portaled confirmation must sit above the full-screen job detail (z-10010). */}
+      <AppDialogContent size="sm" overlayClassName="z-[10011]" className="z-[10012]" showCloseButton={!operation.busy}>
         <AppDialogTitle>{t("actions."+action)}</AppDialogTitle><AppDialogDescription>{t("impacts."+action)}</AppDialogDescription>
         <p className="break-all font-mono text-xs text-muted-foreground">{jobId}</p>
         <label className="grid gap-2 text-sm">{t("reasonLabel")}<AppSortSelect ariaLabel={t("reasonLabel")} value={reason} className="w-full"
