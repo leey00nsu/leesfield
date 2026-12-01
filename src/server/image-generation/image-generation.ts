@@ -98,6 +98,7 @@ export async function resolveImageGenerationResult(
   status: "completed" | "failed";
   result?: ImageGenerationResponse["result"];
   errorMessage?: string;
+  executionStopped?: boolean;
   skipDbSave?: boolean;
   artifacts?: GeneratedMediaArtifact[];
 }> {
@@ -105,6 +106,7 @@ export async function resolveImageGenerationResult(
     let adapter: ImageGenerationAdapter | null = null;
     let provider = "unresolved";
     let phase = "provider.resolve";
+    let generationReturned = false;
     try {
       const selected = lifecycle.executionModel?.provider === "modal_comfyui"
         ? { adapter: modalComfyImageAdapter, provider: "modal_comfyui" }
@@ -122,6 +124,7 @@ export async function resolveImageGenerationResult(
             requestId,
             executionModel: lifecycle.executionModel,
           }));
+      generationReturned = true;
       phase = "storage.resolve";
       const { provider: storageProvider, warningMessage } = resolveImageStorageProvider();
       provider = storageProvider ?? "unresolved";
@@ -163,6 +166,7 @@ export async function resolveImageGenerationResult(
       return {
         status: "failed",
         errorMessage: generationFailureMessage({ kind: "image", phase }, error, () => mapProviderError(adapter, error)),
+        ...(generationReturned || (error instanceof ModalApiError && error.remoteStopped === true) ? { executionStopped: true } : {}),
       };
     }
   });

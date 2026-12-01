@@ -51,26 +51,17 @@ function isUniqueConstraintError(error: unknown) {
   );
 }
 
-export async function submitImageGeneration({
-  transaction,
-  outputProjectIds,
-  payload,
-  ownerEmail,
-  apiKeyId = null,
-  graphNodeId = null,
-  requestId: reservedRequestId,
-  requestSnapshot,
-  inputAssetRefs,
-  cinema,
-}: SubmitImageGenerationInput) {
-  startGenerationWorker();
-
-  const requestId = reservedRequestId ?? crypto.randomUUID();
+export async function prepareImageGenerationInput(
+  requestId: string,
+  ownerEmail: string,
+  payload: ImageGenerationFormValues,
+  hasSnapshot = false,
+) {
   const initImages = (payload.initImages ?? [])
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
   let uploaded = [] as Awaited<ReturnType<typeof uploadGenerationInputAssets>>;
-  if (!requestSnapshot) {
+  if (!hasSnapshot) {
     const dynamicParams = payload.dynamicParams && typeof payload.dynamicParams === "object"
       ? payload.dynamicParams
       : undefined;
@@ -94,11 +85,32 @@ export async function submitImageGeneration({
       );
     }
   }
+  return {
+    uploaded,
+    recordPayload: hasSnapshot
+      ? { ...payload, initImages: [] }
+      : applyUploadedGenerationInputAssets({ ...payload, initImages }, uploaded),
+  };
+}
+
+export async function submitImageGeneration({
+  transaction,
+  outputProjectIds,
+  payload,
+  ownerEmail,
+  apiKeyId = null,
+  graphNodeId = null,
+  requestId: reservedRequestId,
+  requestSnapshot,
+  inputAssetRefs,
+  cinema,
+}: SubmitImageGenerationInput) {
+  startGenerationWorker();
+
+  const requestId = reservedRequestId ?? crypto.randomUUID();
+  const { recordPayload, uploaded } = await prepareImageGenerationInput(requestId, ownerEmail, payload, Boolean(requestSnapshot));
   let record;
   try {
-    const recordPayload = requestSnapshot
-      ? { ...payload, initImages: [] }
-      : applyUploadedGenerationInputAssets({ ...payload, initImages }, uploaded);
     record = outputProjectIds?.length
       ? await createImageGenerationRecord(requestId, recordPayload, ownerEmail, apiKeyId, graphNodeId, requestSnapshot,
           inputAssetRefs ?? (uploaded.length ? uploaded.map(({ ref }) => ref) : undefined), cinema, transaction, outputProjectIds)

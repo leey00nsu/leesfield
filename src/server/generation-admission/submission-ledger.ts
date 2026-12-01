@@ -139,7 +139,11 @@ export async function countPending(
   const rows = await tx.$queryRaw<AdmissionCounts[]>(Prisma.sql`
     WITH pending AS (
       SELECT "ownerEmail" AS owner_email, "modelKey" AS provider_key
-        FROM "ImageGeneration" WHERE status IN (${PENDING_STATUSES[0]}, ${PENDING_STATUSES[1]}, ${PENDING_STATUSES[2]})
+        FROM "ImageGeneration" WHERE "batchId" IS NULL AND status IN (${PENDING_STATUSES[0]}, ${PENDING_STATUSES[1]}, ${PENDING_STATUSES[2]})
+      UNION ALL
+      SELECT "ownerEmail", "modelKey" FROM "ImageGeneration"
+        WHERE "batchId" IS NOT NULL AND status IN (${PENDING_STATUSES[0]}, ${PENDING_STATUSES[1]}, ${PENDING_STATUSES[2]})
+        GROUP BY "batchId", "ownerEmail", "modelKey"
       UNION ALL
       SELECT "ownerEmail", "modelKey"
         FROM "VideoGeneration" WHERE status IN (${PENDING_STATUSES[0]}, ${PENDING_STATUSES[1]}, ${PENDING_STATUSES[2]})
@@ -376,17 +380,18 @@ export async function beginSubmission(
 export async function finalizeSubmission(
   requestId: string,
   state: Exclude<SubmissionState, "preparing">,
+  options?: { ifPreparing: boolean },
 ): Promise<void> {
   if (ledgerOverride) {
     await ledgerOverride.finalize(requestId, state);
     return;
   }
   await withQueueTransaction(async (tx) => {
-    await tx.generationSubmission.updateMany({
-      where: { requestId },
+    const updated = await tx.generationSubmission.updateMany({
+      where: { requestId, ...(options?.ifPreparing ? { state: "preparing" } : {}) },
       data: { state },
     });
-    if (state === "failed" || state === "expired") {
+    if ((!options?.ifPreparing || updated.count > 0) && (state === "failed" || state === "expired")) {
       await releaseStorageCleanupsForRequest(tx, requestId);
     }
   });

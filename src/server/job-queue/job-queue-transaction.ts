@@ -10,13 +10,16 @@ export async function lockQueueTransaction(tx: QueueTransaction) {
   await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${QUEUE_TRANSACTION_LOCK}))`);
 }
 
-export async function withQueueTransaction<T>(operation: (tx: QueueTransaction) => Promise<T>) {
+export async function withQueueTransaction<T>(
+  operation: (tx: QueueTransaction) => Promise<T>,
+  options?: { timeout: number },
+) {
   let committedTx: QueueTransaction | undefined;
   const result = await prisma.$transaction(async tx => {
     committedTx = tx;
     await lockQueueTransaction(tx);
     return operation(tx);
-  });
+  }, options);
   if (committedTx) notifyQueueCommit(committedTx);
   return result;
 }

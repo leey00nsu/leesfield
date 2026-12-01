@@ -2,7 +2,7 @@ import { generationResponseError } from "@/shared/api/generation-response-error"
 import type { ImageGenerationFormValues } from "@/features/image-generation/model/image-generation-schema";
 type CinemaAuthoringValues = ImageGenerationFormValues & { cinema?: unknown };
 import type {
-  ImageGenerationResponse,
+  ImageGenerationBatchResponse, ImageGenerationResponse,
 } from "@/features/image-generation/model/image-generation-types";
 import { createSubmissionIntent } from "@/shared/api/submission-intent";
 
@@ -41,6 +41,38 @@ export async function requestImageGeneration(
 }
 
 const imageSubmissionIntent = createSubmissionIntent();
+const batchSubmissionIntent = createSubmissionIntent();
+
+export async function requestImageGenerationBatch(
+  generation: CinemaAuthoringValues,
+  batchSize: number,
+): Promise<ImageGenerationBatchResponse> {
+  const body = JSON.stringify({ generation, batchSize });
+  const key = batchSubmissionIntent.take(body);
+  try {
+    const batch = await requestJson("/api/image-generation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body,
+      // The submit survives component teardown. Keep small submissions in
+      // flight on page unload where the browser supports fetch keepalive.
+      keepalive: new TextEncoder().encode(body).length <= 64 * 1024,
+      signal: AbortSignal.timeout(60_000),
+    });
+    batchSubmissionIntent.settle(key);
+    return batch;
+  } catch (error) {
+    const failure = error as { code?: string; status?: number } | null;
+    if (failure?.code !== "SUBMISSION_IN_PROGRESS" && failure?.status !== 429) {
+      batchSubmissionIntent.settle(key, error);
+    }
+    throw error;
+  }
+}
+
+export async function fetchImageGenerationBatchStatus(batchId: string, signal: AbortSignal): Promise<ImageGenerationBatchResponse> {
+  return requestJson(`/api/image-generation/batches/${batchId}`, { cache: "no-store", signal });
+}
 
 export async function fetchImageGenerationStatus(
   requestId: string,

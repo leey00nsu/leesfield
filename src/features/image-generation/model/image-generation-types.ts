@@ -11,3 +11,7 @@ export type ImageGenerationResponse = z.infer<
 export type ImageGenerationResult = NonNullable<
   ImageGenerationResponse["result"]
 >;
+export type ImageGenerationBatchResponse = {
+  batchId: string;
+  items: ImageGenerationResponse[];
+};

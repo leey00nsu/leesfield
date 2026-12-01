@@ -60,6 +60,7 @@ export async function claimQueueJob(
         WHERE j."kind" = ${kind}::"QueueJobKind"
           AND j."status" IN ('ready','retry_wait') AND j."availableAt" <= ${now}
           AND j."cancelRequestedAt" IS NULL
+          AND NOT ${imageBatchBlocked(Prisma.sql`j."sourceType"`, Prisma.sql`j."sourceId"`)}
           AND (j."orderGroupId" IS NULL OR (
             g."closedAt" IS NULL AND g."headSequence" = j."sequence"
             AND (g."blockedByJobId" IS NULL OR g."blockedByJobId" = j."id")
@@ -115,3 +116,4 @@ export async function claimQueueJob(
     return null;
   });
 }
+import { imageBatchBlocked } from "./image-batch-order";

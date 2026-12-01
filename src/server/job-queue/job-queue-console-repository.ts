@@ -6,6 +6,7 @@ import { queueKindDefinitions } from "./job-kind-registry";
 import { encodeConsoleCursor, parseConsoleQuery, type ParsedConsoleQuery } from "./job-queue-console-query";
 import { consoleJobSelect, projectConsoleJob, type ConsoleSource } from "./job-queue-console-projection";
 import { getWorkerSupervisorState } from "@/server/runtime/worker-supervisor";
+import { imageBatchBlocked } from "./image-batch-order";
 
 export type ConsoleReadTx = Prisma.TransactionClient;
 /** No queue transaction helper: readers must complete while a worker holds the queue advisory lock. */
@@ -35,8 +36,10 @@ export const consoleResourceCte = Prisma.sql`resource_usage AS (
 )`;
 export const consoleClassifiedCte = Prisma.sql`classified AS (
   SELECT j.id, j."createdAt", j.kind, j.status,
-    CASE WHEN j.status IN ('ready','retry_wait') AND j."orderGroupId" IS NOT NULL AND
-      (g."closedAt" IS NOT NULL OR g."headSequence" <> j.sequence OR (g."blockedByJobId" IS NOT NULL AND g."blockedByJobId" <> j.id))
+    CASE WHEN j.status IN ('ready','retry_wait') AND (
+      (j."orderGroupId" IS NOT NULL AND (g."closedAt" IS NOT NULL OR g."headSequence" <> j.sequence OR (g."blockedByJobId" IS NOT NULL AND g."blockedByJobId" <> j.id)))
+      OR ${imageBatchBlocked(Prisma.sql`j."sourceType"`, Prisma.sql`j."sourceId"`)}
+    )
       THEN 'blocked' ELSE j.status::text END AS state
   FROM "QueueJob" j LEFT JOIN "QueueOrderGroup" g ON g.id = j."orderGroupId"
 )`;
@@ -81,10 +84,12 @@ export async function hydrateConsoleJobs(tx: ConsoleReadTx, ids: string[], sampl
   const [admissions, timing] = await Promise.all([cycleAdmissions(tx,jobs.filter(j=>j.cycle>1).map(j=>({jobId:j.id,cycle:j.cycle}))),consoleCycleTiming(tx,ids)]);
   const admissionMap=new Map(admissions.map(a=>[a.jobId,a.admittedAt.toISOString()]));
   const timingMap=new Map(timing.map(a=>[a.jobId,a]));
-  const risks = await tx.$queryRaw<{ jobId: string; unavailable: boolean; full: boolean }[]>(Prisma.sql`
-    WITH ${consoleResourceCte} SELECT jr."jobId", bool_or(r.unavailable) AS unavailable, bool_or(r.reserved >= r.capacity) AS full
+  const risks = await tx.$queryRaw<{ jobId: string; unavailable: boolean; full: boolean; batchBlocked: boolean }[]>(Prisma.sql`
+    WITH ${consoleResourceCte} SELECT jr."jobId", bool_or(r.unavailable) AS unavailable, bool_or(r.reserved >= r.capacity) AS full,
+      ${imageBatchBlocked(Prisma.sql`j."sourceType"`, Prisma.sql`j."sourceId"`)} AS "batchBlocked"
     FROM "QueueJobResource" jr JOIN resource_usage r ON r.key = jr."resourceKey"
-    WHERE jr."jobId" IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))}) GROUP BY jr."jobId"`);
+    JOIN "QueueJob" j ON jr."jobId" = j.id
+    WHERE jr."jobId" IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))}) GROUP BY jr."jobId", j."sourceType", j."sourceId"`);
   const riskMap = new Map(risks.map(r => [r.jobId, r]));
   const runtime = await tx.queueRuntime.findUniqueOrThrow({ where: { id: 1 }, select: { mode: true } });
   const rows = new Map(jobs.map(job => {
@@ -96,6 +101,7 @@ export async function hydrateConsoleJobs(tx: ConsoleReadTx, ids: string[], sampl
       if (g?.closedAt) reasons.push("GROUP_CLOSED");
       else if (g && (g.headSequence !== job.sequence || g.blockedByJobId && g.blockedByJobId !== job.id)) reasons.push("GROUP_BLOCKED");
       const risk = riskMap.get(job.id);
+      if (risk?.batchBlocked) reasons.push("GROUP_BLOCKED");
       if (risk?.unavailable) reasons.push("MODEL_UNAVAILABLE");
       if (risk?.full) reasons.push("RESOURCE_FULL");
       if (job.cancelRequestedAt) reasons.push("CANCEL_REQUESTED");

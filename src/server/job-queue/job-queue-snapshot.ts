@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db/prisma";
 import { queueJobKinds, type QueueJobKind } from "./contracts";
+import { imageBatchBlocked } from "./image-batch-order";
 
 export type QueueKindSnapshot = {
   ready: number; retryWait: number; blocked: number; active: number; suspended: number;
@@ -28,9 +29,11 @@ export async function getSharedQueueSnapshot() {
     prisma.queueRuntime.findUniqueOrThrow({ where: { id: 1 }, select: { mode: true, epoch: true, migrationVerified: true } }),
     prisma.$queryRaw<StateRow[]>(Prisma.sql`
       WITH classified AS (
-        SELECT j.*, CASE WHEN j.status IN ('ready','retry_wait') AND j."orderGroupId" IS NOT NULL
-          AND (g."closedAt" IS NOT NULL OR g."headSequence" <> j.sequence
-            OR (g."blockedByJobId" IS NOT NULL AND g."blockedByJobId" <> j.id))
+        SELECT j.*, CASE WHEN j.status IN ('ready','retry_wait') AND (
+          (j."orderGroupId" IS NOT NULL AND (g."closedAt" IS NOT NULL OR g."headSequence" <> j.sequence
+            OR (g."blockedByJobId" IS NOT NULL AND g."blockedByJobId" <> j.id)))
+          OR ${imageBatchBlocked(Prisma.sql`j."sourceType"`, Prisma.sql`j."sourceId"`)}
+        )
           THEN 'blocked' ELSE j.status::text END AS queue_state
         FROM "QueueJob" j LEFT JOIN "QueueOrderGroup" g ON g.id = j."orderGroupId"
       )

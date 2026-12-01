@@ -26,8 +26,7 @@ import { historyMetadataFromRequest } from "@/server/history/lib/history-metadat
 import { isCleanupClient, linkStorageCleanupToAsset } from "@/server/media-assets/media-cleanup-repository";
 import { assetProjectMembershipsForCreate } from "@/server/media-assets/asset-project-placement";
 
-export async function createImageGenerationRecord(
-  requestId: string,
+export async function prepareImageGenerationRecord(
   payload: ImageGenerationFormValues,
   ownerEmail: string,
   apiKeyId: string | null = null,
@@ -35,7 +34,6 @@ export async function createImageGenerationRecord(
   requestSnapshot?: Record<string, Prisma.InputJsonValue | null>,
   inputAssetRefs?: readonly GenerationInputAssetRef[],
   cinema?: CinemaSnapshot,
-  transaction?: Prisma.TransactionClient,
   outputProjectIds?: string[],
 ) {
   const requestParams: Prisma.InputJsonValue = requestSnapshot ?? {
@@ -62,7 +60,6 @@ export async function createImageGenerationRecord(
     inputAssets: inputAssetRefs,
   });
   const data = {
-    requestId,
     ownerEmail,
     apiKeyId,
     graphNodeId,
@@ -78,17 +75,43 @@ export async function createImageGenerationRecord(
     status: "pending" as const,
     progress: 0,
   };
+  return { data, refs };
+}
+
+export async function insertImageGenerationRecordTx(
+  tx: Prisma.TransactionClient,
+  requestId: string,
+  prepared: Awaited<ReturnType<typeof prepareImageGenerationRecord>>,
+  batch?: { batchId: string; batchIndex: number },
+) {
+  const record = await tx.imageGeneration.create({ data: { ...prepared.data, ...batch, requestId } });
+  await linkGenerationInputAssets(tx, {
+    requestId,
+    generationType: "image",
+    ownerEmail: prepared.data.ownerEmail,
+    refs: prepared.refs,
+  });
+  await enqueueGenerationTx(tx, "image", record);
+  return record;
+}
+
+export async function createImageGenerationRecord(
+  requestId: string,
+  payload: ImageGenerationFormValues,
+  ownerEmail: string,
+  apiKeyId: string | null = null,
+  graphNodeId: string | null = null,
+  requestSnapshot?: Record<string, Prisma.InputJsonValue | null>,
+  inputAssetRefs?: readonly GenerationInputAssetRef[],
+  cinema?: CinemaSnapshot,
+  transaction?: Prisma.TransactionClient,
+  outputProjectIds?: string[],
+) {
+  const prepared = await prepareImageGenerationRecord(payload, ownerEmail, apiKeyId, graphNodeId,
+    requestSnapshot, inputAssetRefs, cinema, outputProjectIds);
   const create = async (tx: Prisma.TransactionClient) => {
     await lockQueueTransaction(tx);
-    const record = await tx.imageGeneration.create({ data });
-    await linkGenerationInputAssets(tx, {
-      requestId,
-      generationType: "image",
-      ownerEmail,
-      refs,
-    });
-    await enqueueGenerationTx(tx, "image", record);
-    return record;
+    return insertImageGenerationRecordTx(tx, requestId, prepared);
   };
   return transaction ? create(transaction) : withQueueTransaction(create);
 }
@@ -294,6 +317,17 @@ export async function updateImageGenerationStatus(
   });
 }
 
+const imageGenerationOutputs = {
+  images: {
+    include: { asset: { select: generationOutputAssetSelect } },
+    orderBy: { createdAt: "asc" },
+  },
+} satisfies Prisma.ImageGenerationInclude;
+
+function resolveGenerationOutputUrls<T extends Prisma.ImageGenerationGetPayload<{ include: typeof imageGenerationOutputs }>>(record: T) {
+  return { ...record, images: record.images.map((output) => ({ ...output, url: generationOutputUrl(output) ?? "" })) };
+}
+
 export async function getImageGenerationByRequestId(
   requestId: string,
   ownerEmail: string,
@@ -301,12 +335,15 @@ export async function getImageGenerationByRequestId(
 ) {
   const record = await prisma.imageGeneration.findFirst({
     where: { requestId, ownerEmail, ...(apiKeyId ? { apiKeyId } : {}) },
-    include: {
-      images: {
-        include: { asset: { select: generationOutputAssetSelect } },
-        orderBy: { createdAt: "asc" },
-      },
-    },
+    include: imageGenerationOutputs,
   });
-  return record ? { ...record, images: record.images.map((output) => ({ ...output, url: generationOutputUrl(output) ?? "" })) } : null;
+  return record ? resolveGenerationOutputUrls(record) : null;
+}
+
+export async function getImageGenerationBatchRecords(batchId: string, ownerEmail: string) {
+  const batch = await prisma.imageGenerationBatch.findUnique({
+    where: { id: batchId, ownerEmail },
+    select: { generations: { where: { ownerEmail }, include: imageGenerationOutputs, orderBy: { batchIndex: "asc" } } },
+  });
+  return batch?.generations.map(resolveGenerationOutputUrls) ?? null;
 }

@@ -108,9 +108,11 @@ async function executeGeneration(media: Media, job: QueueJob, context: QueueExec
   if (result.status !== "completed") {
     // Resolvers intentionally return a safe user error after catching provider
     // failures. That does not prove the remote computation stopped.
+    const batchJob = media === "image" && Boolean(record.batchId);
+    const executionStopped = batchJob && "executionStopped" in result && result.executionStopped === true;
     throw new QueueGenerationFailure({
       code: "GENERATION_FAILED", phase: "provider_or_storage",
-      disposition: "reconciliation", executionStopped: false,
+      disposition: executionStopped ? "terminal" : "reconciliation", executionStopped,
       ...(remote?.jobId ? { remoteEvidenceRef: "modal:" + record.requestId } : {}),
     });
   }

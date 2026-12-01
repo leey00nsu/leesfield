@@ -2,7 +2,7 @@ import type {
   ImageGenerationResponse,
   ImageGenerationStatus,
 } from "@/features/image-generation/model/image-generation-types";
-import { getImageGenerationByRequestId } from "@/server/image-generation/image-generation-repository";
+import { getImageGenerationBatchRecords, getImageGenerationByRequestId } from "@/server/image-generation/image-generation-repository";
 
 export type ImageGenerationRecord = {
   id: string;
@@ -48,4 +48,15 @@ export async function getGeneration(
 ) {
   const record = await getImageGenerationByRequestId(id, ownerEmail, apiKeyId);
   return mapRecord(record);
+}
+
+export async function getImageGenerationBatch(batchId: string, ownerEmail: string) {
+  const records = await getImageGenerationBatchRecords(batchId, ownerEmail);
+  if (!records) return null;
+  return { batchId, items: records.flatMap((record) => {
+    const mapped = mapRecord(record);
+    if (!mapped) return [];
+    const { id, ...rest } = mapped;
+    return [{ requestId: id, ...rest }];
+  }) };
 }

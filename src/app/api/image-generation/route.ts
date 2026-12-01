@@ -5,8 +5,10 @@ import { assertSessionMutationOrigin } from "@/server/http/request-origin";
 import { enforceRateLimit } from "@/server/rate-limit/enforce";
 import { RATE_LIMITS } from "@/server/rate-limit/policies";
 import { submitImageGeneration } from "@/server/image-generation/image-generation-submission";
-import { getGeneration } from "@/server/image-generation/image-generation-store";
-import { admitSubmission } from "@/server/generation-admission/admitted-submission";
+import { getGeneration, getImageGenerationBatch } from "@/server/image-generation/image-generation-store";
+import { findRegisteredImageBatch, registerImageGenerationBatch } from "@/server/image-generation/image-generation-batch";
+import { admitSubmission, readIdempotencyKey } from "@/server/generation-admission/admitted-submission";
+import { isGenerationRepeatCount } from "@/shared/generation/generation-repeat";
 import { finalizeSubmission } from "@/server/generation-admission/submission-ledger";
 import {
   BodyLimitError,
@@ -65,7 +67,22 @@ async function postHandler(request: Request) {
     false,
   );
   if (!bounded.ok) return buildErrorResponse(bounded.code, bounded.status);
-  const body = bounded.body;
+  const envelope = bounded.body;
+  const batch = envelope && typeof envelope === "object" && "batchSize" in envelope
+    ? envelope as { batchSize: unknown; generation?: unknown }
+    : null;
+  const batchSize = batch?.batchSize;
+  const batchKey = batch ? readIdempotencyKey(request) : null;
+  if (batch && (typeof batchSize !== "number" || !isGenerationRepeatCount(batchSize) || !batchKey)) {
+    return buildErrorResponse("INVALID_REQUEST", 400);
+  }
+  const body = batch ? batch.generation : envelope;
+  const batchPayload = batch ? { type: "image.batch", batchSize, generation: body } : null;
+  if (batchKey && batchPayload) {
+    const prior = await findRegisteredImageBatch(ownerEmail, batchKey, batchPayload);
+    if (prior?.kind === "conflict") return buildErrorResponse("IDEMPOTENCY_CONFLICT", 409);
+    if (prior?.kind === "reuse") return jsonWithNoStore(prior.batch);
+  }
   const prepared = await prepareCinemaSubmission("image", body);
   const parsed = await validateImageGenerationPayload(prepared.payload);
 
@@ -76,7 +93,8 @@ async function postHandler(request: Request) {
   const admitted = await admitSubmission({
     request,
     ownerEmail,
-    payload: { type: "image", payload: parsed.data, ...(prepared.cinema ? { cinema: prepared.cinema } : {}) },
+    payload: batchPayload
+      ?? { type: "image", payload: parsed.data, ...(prepared.cinema ? { cinema: prepared.cinema } : {}) },
     providerKey: parsed.data.model ?? null,
     modelKey: parsed.data.model ?? null,
     modelType: "image",
@@ -91,6 +109,10 @@ async function postHandler(request: Request) {
     return buildQueueFullResponse(admitted.reason);
   }
   if (admitted.kind === "reuse") {
+    if (batch) {
+      const existingBatch = await getImageGenerationBatch(admitted.requestId, ownerEmail);
+      return existingBatch ? jsonWithNoStore(existingBatch) : buildErrorResponse("SUBMISSION_IN_PROGRESS", 409);
+    }
     const existing = await getGeneration(admitted.requestId, ownerEmail);
     return existing
       ? buildGenerationSuccessResponse(existing)
@@ -102,6 +124,13 @@ async function postHandler(request: Request) {
   }
 
   try {
+    if (batch && typeof batchSize === "number") {
+      const registered = await registerImageGenerationBatch({
+        batchId: admitted.requestId, ownerEmail, repetitions: batchSize,
+        payload: parsed.data, cinema: prepared.cinema,
+      });
+      return jsonWithNoStore(registered, { status: 202 });
+    }
     const { record } = await submitImageGeneration({
       payload: parsed.data,
       ownerEmail,
@@ -112,7 +141,8 @@ async function postHandler(request: Request) {
 
     return buildGenerationSuccessResponse(record);
   } catch (error) {
-    await finalizeSubmission(admitted.requestId, "failed");
+    if (batch) await finalizeSubmission(admitted.requestId, "failed", { ifPreparing: true });
+    else await finalizeSubmission(admitted.requestId, "failed");
     const queueError = queueKnownErrorResponse(error);
     if (queueError) return queueError;
     logSafeError("generation.create.failure", error, {

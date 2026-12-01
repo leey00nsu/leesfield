@@ -117,9 +117,19 @@ model ModalComfyJob {
   updatedAt DateTime @updatedAt
 }
 
+model ImageGenerationBatch {
+  id          String            @id
+  ownerEmail  String
+  createdAt   DateTime          @default(now())
+  generations ImageGeneration[]
+}
+
 model ImageGeneration {
   id                String                 @id @default(cuid())
   requestId         String                 @unique
+  batchId           String?
+  batchIndex        Int?
+  batch             ImageGenerationBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
   ownerEmail        String?
   apiKeyId          String?
   apiKey            ApiKey?                @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
@@ -157,6 +167,7 @@ model ImageGeneration {
   @@index([apiKeyId, createdAt])
   @@index([graphNodeId, createdAt])
   @@index([status, executionLeaseUntil])
+  @@unique([batchId, batchIndex])
 }
 
 model ImageGenerationImage {
