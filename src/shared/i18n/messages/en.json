@@ -1385,6 +1385,9 @@
       "paths": {
         "generation": "Start an image, video or audio generation job.",
         "status": "Get a generation job's status and results.",
+        "imageBatchSubmit": "Submit ordered items for one image, video or audio model. Set type and model on the batch, and use the selected model schema for each item's dynamicParams. Send file inputs as URLs or data URLs. The image format with shared seed and dimensions remains supported. The default limit is 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS).",
+        "imageBatchStatus": "Get each comboKey's status with the API key that created the batch. Completed items include URLs in images, videos or audios according to the model type.",
+        "imageBatchRetry": "Retry the selected confirmed failures in the same batch. Each comboKey reports acceptance or a rejection reason.",
         "models": "List available image, video and audio models.",
         "modelSchema": "Check a model's required inputs and file limits."
       },
@@ -2578,6 +2581,7 @@
       "QUEUE_REDRIVE_SNAPSHOT_MISSING": "Replayable execution input is missing.",
       "QUEUE_REDRIVE_INPUT_LIMIT": "Inputs exceed the preview limit.",
       "QUEUE_REDRIVE_OWNER_LIMIT": "The owner pending-work limit was reached.",
+      "QUEUE_REDRIVE_EXTERNAL_BATCH": "Retry this item through the external image batch API.",
       "QUEUE_REDRIVE_GLOBAL_LIMIT": "The global pending-work limit was reached.",
       "QUEUE_REDRIVE_PROVIDER_LIMIT": "The model pending-work limit was reached.",
       "QUEUE_RECONCILIATION_UNSUPPORTED": "Stored Modal image/video verification is not supported for this job.",

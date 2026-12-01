@@ -127,7 +127,35 @@ describe.skipIf(!postgresIntegrationEnabled)("generation common queue integratio
     const job = await prisma.queueJob.findFirstOrThrow({ where: { sourceId: row.id } });
     expect(job.status).toBe("reconciliation_required");
     expect(await prisma.queueDeadLetter.count({ where: { jobId: job.id, classification: "reconciliation" } })).toBe(1);
+    expect(await prisma.queueReservation.count({ where: { attempt: { jobId: job.id }, releasedAt: null, disposition: "uncertain" } })).toBe(2);
     expect((await prisma.imageGeneration.findUnique({ where: { id: row.id } }))?.status).toBe("failed");
+  });
+
+  it.each([false, true])("releases a single image model slot after verified remote termination (with output to recover=%s)", async remoteCompleted => {
+    const key = modelKey + "image";
+    await prisma.modelCatalog.update({ where: { key }, data: { meta: { concurrent_limit: 1 } } });
+    const first = await createImageGenerationRecord(randomUUID(), { model: key, prompt: "first" } as never, ownerEmail);
+    const next = await createImageGenerationRecord(randomUUID(), { model: key, prompt: "next" } as never, ownerEmail);
+    const jobId = "remote-" + randomUUID();
+    await prisma.modalComfyJob.create({ data: { requestId: first.requestId, jobId, fingerprint: "fixture" } });
+    try {
+      mocks.resolve.mockResolvedValueOnce({ status: "failed", executionStopped: true, remoteCompleted });
+      mocks.resolve.mockResolvedValueOnce({ status: "completed", artifacts: [artifact("image")] });
+      r = createQueueRunner(generationQueueHandlers);
+      await r.pump();
+      await expect.poll(async () => (await prisma.imageGeneration.findUniqueOrThrow({ where: { id: next.id } })).status).toBe("completed");
+      const job = await prisma.queueJob.findFirstOrThrow({ where: { sourceId: first.id } });
+      expect(job.status).toBe("dead_letter");
+      expect(await prisma.queueReservation.count({ where: { attempt: { jobId: job.id }, releasedAt: null } })).toBe(0);
+      const failure = await prisma.queueDeadLetter.findFirstOrThrow({ where: { jobId: job.id } });
+      expect(failure.classification).toBe("terminal");
+      if (remoteCompleted) expect(failure.detail).toMatchObject({ reconciliation: { status: "completed", requestId: first.requestId, jobId } });
+      else expect(failure.detail).not.toHaveProperty("reconciliation");
+      expect(mocks.resolve.mock.calls.map(call => call[1])).toEqual([first.requestId, next.requestId]);
+    } finally {
+      await prisma.modalComfyJob.delete({ where: { requestId: first.requestId } });
+      await prisma.modelCatalog.update({ where: { key }, data: { meta: { concurrent_limit: 4 } } });
+    }
   });
 
   it("releases slots for missing durable input before any provider call", async () => {

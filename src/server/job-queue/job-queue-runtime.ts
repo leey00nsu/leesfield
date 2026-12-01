@@ -7,6 +7,7 @@ import { assistantQueueHandler } from "./handlers/assistant-handler";
 import { createStorageCleanupHandler } from "./handlers/storage-cleanup-handler";
 import { sweepQueueMaintenance } from "./job-queue-maintenance";
 import { setQueueWakeup } from "./job-queue-wakeup";
+import { dispatchExternalImageBatches } from "@/server/image-generation/external-image-batch-dispatch";
 
 export function createSharedQueueRuntime(runner: ReturnType<typeof createQueueRunner>, validate: () => Promise<void>) {
   let initialization: Promise<void> | undefined;
@@ -45,7 +46,10 @@ function runtime() {
   const shared = globalThis as RuntimeGlobal;
   shared.__leesfieldSharedQueue ??= createSharedQueueRuntime(createQueueRunner([
     ...generationQueueHandlers, mediaOperationQueueHandler, assistantQueueHandler, createStorageCleanupHandler(),
-  ], { maintenance: sweepQueueMaintenance }), async () => {
+  ], { maintenance: async () => {
+    await sweepQueueMaintenance();
+    await dispatchExternalImageBatches();
+  } }), async () => {
     const state = await prisma.queueRuntime.findUniqueOrThrow({ where: { id: 1 } });
     if (state.epoch < 1 || !["paused", "shared"].includes(state.mode)) throw new Error("QUEUE_RUNTIME_INVALID");
   });

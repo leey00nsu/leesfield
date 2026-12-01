@@ -7,7 +7,7 @@ import { logSafeError } from "@/server/observability/request-observability";
 import { QueueContractError } from "./contracts";
 import { queueScopeDigest } from "./job-queue-registration";
 import { queueDatabaseNow, withQueueTransaction } from "./job-queue-transaction";
-import { cloneQueueSourceTx, prepareQueueRedrive } from "./job-queue-redrive-source";
+import { assertQueueRedriveNotExternalBatch, cloneQueueSourceTx, prepareQueueRedrive } from "./job-queue-redrive-source";
 import { releaseQueueReservationsTx } from "./job-queue-settlement";
 import { requestQueueCancellationTx } from "./job-queue-recovery";
 import { inspectQueueRemoteEvidence } from "./job-queue-reconciliation";
@@ -102,6 +102,7 @@ export async function operateQueue(actor: string, action: QueueOperation, target
       if (action === "redrive") {
         if (entry.classification !== "terminal" || job.status === "reconciliation_required" ||
           await tx.queueReservation.count({ where: { attempt: { jobId: job.id }, releasedAt: null } })) conflict("QUEUE_REMOTE_STOP_NOT_CONFIRMED");
+        await assertQueueRedriveNotExternalBatch(tx, job);
         if (job.cancelRequestedAt) conflict("QUEUE_JOB_CANCEL_REQUESTED");
         if (job.orderGroupId && (await tx.queueOrderGroup.findUnique({ where: { id: job.orderGroupId } }))?.closedAt) conflict("QUEUE_GROUP_CLOSED");
         const detail = entry.detail as { reconciliation?: { status?: string; requestId?: string; jobId?: string } } | null;

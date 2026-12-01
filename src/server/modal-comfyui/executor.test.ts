@@ -151,18 +151,35 @@ describe("Modal managed execution",()=>{
   expect(JSON.parse(posts[0][1]!.body as string)).toMatchObject({inputs:{image:"uploaded.png"},advanced:{cfg:1.2}});
   await expect(executeModalWorkflow(config("krea2-identity-edit"),{...payload,prompt:"changed"},"request",r,{client:c})).rejects.toThrow("CONFLICT");
  });
- it.each(["failed","cancelled"])("propagates %s without exposing remote text",async status=>{
+ it.each(["failed","cancelled"])("confirms %s after a transient poll failure",async status=>{
   const c=client(status),r=repository();
-  await expect(executeModalWorkflow(config(),{prompt:"x"},"request",r,{client:c})).rejects.toThrow("MODAL_JOB_"+status.toUpperCase());
+  c.json.mockResolvedValueOnce({id:"job",status:"pending"}).mockRejectedValueOnce(new ModalApiError("MODAL_HTTP_500",true));
+  await expect(executeModalWorkflow(config(),{prompt:"x"},"request",r,{client:c,sleep:async()=>{}}))
+    .rejects.toMatchObject({code:"MODAL_JOB_"+status.toUpperCase(),remoteStopped:true,remoteStatus:status});
+  expect(c.json.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+  expect(c.json.mock.calls.some(([,init])=>init?.method==="DELETE")).toBe(false);
   expect(r.release).toHaveBeenCalled();
  });
  it("times out pending jobs and cancels; cancellation failure stays explicit",async()=>{
   let time=0;const c=client("pending"),r=repository();
-  await expect(executeModalWorkflow({...config(),timeout_ms:1000},{prompt:"x"},"request",r,{client:c,now:()=>time,sleep:async(ms)=>{time+=ms;}})).rejects.toThrow("MODAL_TIMEOUT");
+  await expect(executeModalWorkflow({...config(),timeout_ms:1000},{prompt:"x"},"request",r,{client:c,now:()=>time,sleep:async(ms)=>{time+=ms;}}))
+   .rejects.toMatchObject({code:"MODAL_FAILED_CANCEL_UNCONFIRMED",remoteStopped:false});
   expect(c.json.mock.calls.some(([,init])=>init?.method==="DELETE")).toBe(true);
+  expect(c.json).toHaveBeenLastCalledWith("/api/jobs/job");
   time=0;const normal=c.json.getMockImplementation()!;
   c.json.mockImplementation(async(p,i)=>{if(i?.method==="DELETE")throw new Error("secret");return normal(p,i);});
   await expect(executeModalWorkflow({...config(),timeout_ms:1000},{prompt:"x"},"request",r,{client:c,now:()=>time,sleep:async(ms)=>{time+=ms;}})).rejects.toThrow("CANCEL_UNCONFIRMED");
+ });
+ it.each(["job","other"])("only trusts a post-cancel terminal GET for the same job (%s)",async returnedId=>{
+  let time=0, cancelled=false;const c=client("pending");
+  c.json.mockImplementation(async(_path,init)=>{
+   if(init?.method==="DELETE"){cancelled=true;return {id:"job",status:"cancelled"};}
+   return cancelled?{id:returnedId,status:"cancelled"}:{id:"job",status:"pending"};
+  });
+  await expect(executeModalWorkflow({...config(),timeout_ms:1000},{prompt:"x"},"request",repository(),
+    {client:c,now:()=>time,sleep:async(ms)=>{time+=ms;}})).rejects.toMatchObject(returnedId==="job"
+      ? {code:"MODAL_TIMEOUT",remoteStopped:true,remoteStatus:"cancelled"}
+      : {code:"MODAL_FAILED_CANCEL_UNCONFIRMED",remoteStopped:false});
  });
  it("rejects empty, mismatched and incomplete output lists",async()=>{
   for(const assets of [[],[{output_key:"audio"}]]) {

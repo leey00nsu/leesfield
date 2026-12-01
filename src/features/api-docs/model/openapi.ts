@@ -13,6 +13,10 @@ import { promptPresetSchema, promptPresetKeySchema, promptPresetModalitySchema, 
 import { externalMonitoringOperationQueries, externalMonitoringOverviewSchema, externalMonitoringStatsSchema, externalMonitoringRequestsSchema, externalMonitoringTopSchema, externalMonitoringApiKeysSchema, externalMonitoringDetailSchema } from "@/shared/api/platform-monitoring-contract";
 import { externalAdminModelQuerySchema, externalAdminModelListSchema, externalAdminModelSchema, externalAdminModelUpdateSchema, externalAdminHfImportSchema, externalAdminHfImportResponseSchema, externalAdminModalImportSchema, externalAdminModalListSchema, externalAdminModalImportResponseSchema } from "@/shared/api/platform-admin-contract";
 import {
+  externalBatchSubmitSchema, externalImageBatchPaths, externalImageBatchReceiptSchema,
+  externalImageBatchStatusSchema, externalImageBatchRetrySchema, externalImageBatchRetryReceiptSchema,
+} from "@/shared/api/external-image-batch-contract";
+import {
   apiKeyHeader,
   apiPaths,
   errorResponseSchema,
@@ -39,6 +43,9 @@ export type OpenApiTranslations = ApiReferenceTranslations & {
   paths?: {
     generation?: string;
     status?: string;
+    imageBatchSubmit?: string;
+    imageBatchStatus?: string;
+    imageBatchRetry?: string;
     models?: string;
     modelSchema?: string;
   };
@@ -165,6 +172,58 @@ export function getOpenApiDocument(translations?: OpenApiTranslations) {
       },
       ...authErrors,
       400: error("Invalid query"),
+    },
+  });
+  const batchParams = z.object({ batchId: z.uuid() });
+  const batchHeaders = z.object({
+    "Idempotency-Key": z.string().min(1).max(maxIdempotencyKeyLength).describe(
+      "Reuse this key with the same payload to receive the original receipt. A changed payload returns 409.",
+    ),
+  });
+  const batchErrors = {
+    ...authErrors,
+    429: { ...error("Rate limit or persistent batch backlog limit"), headers: retryHeaders },
+    503: { ...error("Service temporarily unavailable"), headers: retryHeaders },
+  };
+  for (const entry of [
+    {
+      path: externalImageBatchPaths.submit,
+      description: translations?.paths?.imageBatchSubmit ?? "Submit ordered items for one image, video or audio model. Set type and model on the batch, and use the selected model schema for each item's dynamicParams. Send file inputs as URLs or data URLs. The image format with shared seed and dimensions remains supported. The default limit is 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS).",
+      body: externalBatchSubmitSchema, receipt: externalImageBatchReceiptSchema,
+      accepted: "Batch saved",
+    },
+    {
+      path: externalImageBatchPaths.retry, params: batchParams,
+      description: translations?.paths?.imageBatchRetry ?? "Retry the selected confirmed failures in the same batch. Each comboKey reports acceptance or a rejection reason.",
+      body: externalImageBatchRetrySchema, receipt: externalImageBatchRetryReceiptSchema,
+      accepted: "Retry decisions saved",
+    },
+  ]) {
+    registry.registerPath({
+      method: "post", path: entry.path, description: entry.description, tags: ["Generations"], security,
+      request: { params: entry.params, headers: batchHeaders, body: { required: true, content: json(entry.body) } },
+      responses: {
+        202: { description: entry.accepted, headers: responseHeaders, content: json(entry.receipt) },
+        ...batchErrors,
+        400: error("Invalid request, missing idempotency key, duplicate comboKey or batch item limit"),
+        403: error("Invalid key or required operation or project permission missing"),
+        404: error("Batch, model or destination project unavailable"),
+        408: error("Body read timeout"),
+        409: error("Same idempotency key with a different payload"),
+        413: error("JSON body exceeds 1 MiB"),
+        415: error("Use application/json"),
+        499: error("Caller aborted the body upload"),
+      },
+    });
+  }
+  registry.registerPath({
+    method: "get", path: externalImageBatchPaths.status, tags: ["Generations"], security,
+    description: translations?.paths?.imageBatchStatus ?? "Get each comboKey's status with the API key that created the batch. Completed items include URLs in images, videos or audios according to the model type.",
+    request: { params: batchParams },
+    responses: {
+      200: { description: "Batch summary and ordered item statuses", headers: responseHeaders, content: json(externalImageBatchStatusSchema) },
+      ...batchErrors,
+      404: error("Batch unavailable"),
     },
   });
   registry.registerPath({

@@ -64,7 +64,7 @@ async function executeGeneration(media: Media, job: QueueJob, context: QueueExec
     },
   };
   let result: Result;
-  const collect = await collectionDirective(job);
+  const collect = await collectionDirective(job, media === "audio" ? undefined : record.requestId);
   if (media === "image") {
     const { data, executionModel } = await prepareInput(async () => {
       const runtime = await getImageRuntimeState();
@@ -108,12 +108,20 @@ async function executeGeneration(media: Media, job: QueueJob, context: QueueExec
   if (result.status !== "completed") {
     // Resolvers intentionally return a safe user error after catching provider
     // failures. That does not prove the remote computation stopped.
-    const batchJob = media === "image" && Boolean(record.batchId);
-    const executionStopped = batchJob && "executionStopped" in result && result.executionStopped === true;
+    const executionStopped = media === "image" && "executionStopped" in result && result.executionStopped === true;
+    const outputUnavailable = executionStopped && "remoteCompleted" in result && result.remoteCompleted === true;
+    const remoteCompletion = outputUnavailable && remote?.jobId
+      ? { status: "completed" as const, requestId: record.requestId, jobId: remote.jobId }
+      : undefined;
+    const remoteStatus = executionStopped && "remoteStatus" in result ? result.remoteStatus : undefined;
+    const code = outputUnavailable ? "IMAGE_OUTPUT_UNAVAILABLE"
+      : remoteStatus === "cancelled" ? "MODAL_JOB_CANCELLED"
+      : remoteStatus === "failed" ? "MODAL_JOB_FAILED" : "GENERATION_FAILED";
     throw new QueueGenerationFailure({
-      code: "GENERATION_FAILED", phase: "provider_or_storage",
+      code, phase: outputUnavailable ? "result.collect" : "provider_or_storage",
       disposition: executionStopped ? "terminal" : "reconciliation", executionStopped,
       ...(remote?.jobId ? { remoteEvidenceRef: "modal:" + record.requestId } : {}),
+      ...(remoteCompletion ? { remoteCompletion } : {}),
     });
   }
   if (record.graphNodeId && (result.skipDbSave || !result.artifacts?.length)) {

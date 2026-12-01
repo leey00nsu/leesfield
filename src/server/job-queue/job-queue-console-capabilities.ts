@@ -6,7 +6,7 @@ import { countPending, DEFAULT_ADMISSION_LIMITS } from "@/server/generation-admi
 import { frozenExecutionModel, recordObject } from "@/server/generation-request/request-snapshot";
 import { validateNodeConfig } from "@/shared/generation-graph/node-registry";
 import { assistantInputSnapshotSchema } from "./handlers/assistant-handler";
-import { assertOwner, checkAssets, checkNode, versionedSnapshot } from "./job-queue-redrive-source";
+import { assertOwner, assertQueueRedriveNotExternalBatch, checkAssets, checkNode, versionedSnapshot } from "./job-queue-redrive-source";
 import { QueueContractError } from "./contracts";
 import { withConsoleRead, type ConsoleReadTx } from "./job-queue-console-repository";
 
@@ -24,6 +24,7 @@ function boundedRefs<T>(refs:T[]){if(refs.length>maxRefs)fail("QUEUE_REDRIVE_INP
 
 /** Bounded private source checks. No clone, admission write, credential decrypt, row lock, asset URL or provider I/O. */
 export async function validateQueueRedriveReadTx(tx:ConsoleReadTx,job:QueueJob,now:Date) {
+  await assertQueueRedriveNotExternalBatch(tx, job);
   if(job.kind==="storage_cleanup"){
     const source=await tx.mediaCleanupTask.findUnique({where:{id:job.sourceId},select:{ownerEmail:true,storageProvider:true,queueRevision:true,status:true,assetId:true}});
     if(!source||source.queueRevision!==job.sourceRevision||source.status!=="failed")fail("QUEUE_REDRIVE_SOURCE_CHANGED");

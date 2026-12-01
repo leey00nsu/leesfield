@@ -7,6 +7,7 @@ import { mediaUploadLimits } from "@/shared/media-assets/media-upload-limits.mjs
 
 export class ModalApiError extends Error {
  remoteStopped?:boolean;
+ remoteStatus?:"completed"|"failed"|"cancelled";
  constructor(public code:string,public retryable=false, options?: ErrorOptions) {super(code, options);this.name="ModalApiError";}
 }
 export function modalConnection() {

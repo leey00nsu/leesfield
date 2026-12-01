@@ -99,6 +99,8 @@ export async function resolveImageGenerationResult(
   result?: ImageGenerationResponse["result"];
   errorMessage?: string;
   executionStopped?: boolean;
+  remoteStatus?: "completed" | "failed" | "cancelled";
+  remoteCompleted?: boolean;
   skipDbSave?: boolean;
   artifacts?: GeneratedMediaArtifact[];
 }> {
@@ -167,6 +169,9 @@ export async function resolveImageGenerationResult(
         status: "failed",
         errorMessage: generationFailureMessage({ kind: "image", phase }, error, () => mapProviderError(adapter, error)),
         ...(generationReturned || (error instanceof ModalApiError && error.remoteStopped === true) ? { executionStopped: true } : {}),
+        ...(error instanceof ModalApiError && error.remoteStatus ? { remoteStatus: error.remoteStatus } : {}),
+        ...((adapter === modalComfyImageAdapter && generationReturned) ||
+          (error instanceof ModalApiError && error.remoteStatus === "completed") ? { remoteCompleted: true } : {}),
       };
     }
   });

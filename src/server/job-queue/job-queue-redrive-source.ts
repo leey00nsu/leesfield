@@ -14,6 +14,12 @@ import { buildImagePayload, buildVideoPayload, buildAudioPayload, getImageRuntim
 import { validateImageGenerationPayload, validateVideoGenerationPayload, validateAudioGenerationPayload } from "@/server/model-catalog/generation-validation";
 
 function fail(code: string): never { throw new QueueContractError(code); }
+export async function assertQueueRedriveNotExternalBatch(tx: Prisma.TransactionClient | typeof prisma, job: QueueJob) {
+  if (!job.kind.startsWith("generate_")) return;
+  const original = await queueGenerationModel(tx, job.kind).findUnique({ where: { id: job.sourceId }, select: { requestId: true } });
+  if (original && await tx.externalImageBatchAttempt.findUnique({ where: { requestId: original.requestId }, select: { id: true } }))
+    fail("QUEUE_REDRIVE_EXTERNAL_BATCH");
+}
 export function versionedSnapshot(snapshot: unknown) {
   return Boolean(snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) &&
     (snapshot as { requestVersion?: unknown }).requestVersion === 3);
@@ -48,6 +54,7 @@ export function assertOwner(job: QueueJob, ownerEmail: string | null): asserts o
 
 /** Credentials are inspected outside the short queue transaction. */
 export async function prepareQueueRedrive(job: QueueJob) {
+  await assertQueueRedriveNotExternalBatch(prisma, job);
   if (job.kind === "assistant") {
     const source = await prisma.assistantExecution.findUnique({ where: { id: job.sourceId } });
     if (!source) fail("QUEUE_REDRIVE_SOURCE_MISSING");

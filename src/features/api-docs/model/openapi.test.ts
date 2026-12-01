@@ -170,7 +170,7 @@ describe("public API protocol", () => {
   it("contains generic authenticated operations without instance catalog data", () => {
     const document = getOpenApiDocument();
     expect(document.info.version).toBe(externalApiVersion);
-    expect(document.info.version).toBe("3.1.0");
+    expect(document.info.version).toBe("3.2.0");
     expect(document.openapi).toBe("3.1.0");
     // The same document crosses the React server/client boundary in the docs UI.
     const assertPlainJson = (value: unknown, path = "$doc") => {
@@ -190,6 +190,9 @@ describe("public API protocol", () => {
       expect.arrayContaining([
         "/api/external/generations",
         "/api/external/generations/{requestId}",
+        "/api/external/generations/batches",
+        "/api/external/generations/batches/{batchId}",
+        "/api/external/generations/batches/{batchId}/retry",
         "/api/external/models",
         "/api/external/models/{modelId}/schema",
       ]),
@@ -199,7 +202,7 @@ describe("public API protocol", () => {
       /ModelInput[0-9]|secret-space/,
     );
     expect(catalog).not.toHaveBeenCalled();
-    expect(Object.values(document.paths).flatMap((path) => Object.keys(path))).toHaveLength(52);
+    expect(Object.values(document.paths).flatMap((path) => Object.keys(path))).toHaveLength(55);
     for (const path of Object.values(document.paths))
       for (const operation of Object.values(path))
         expect(operation.security).toEqual([{ ApiKeyAuth: [] }, { BearerAuth: [] }]);

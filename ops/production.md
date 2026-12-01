@@ -201,9 +201,19 @@ QueueJob 등록은 업무 접수와 같은 transaction이다. paused 또는 DB �
 
 - 실행권은 공통 QueueAttempt의 token/version/epoch·60초 lease·10초 heartbeat다. 기존 업무 lease 열은 projection이며 독립 실행 권한이 아니다.
 - 실행권 상실 후 이전 소유자의 완료/결과 저장은 거절한다. 업무 결과·자산·노드 선택·큐 완료는 같은 transaction에서 확정한다.
-- 생성·편집·assistant는 기본1회이며 유료/불명확 원격 호출을 자동 재생성하지 않는다. 원격 미시작이 확실한 실패만 예약을 반환한다. 실행 후 미확정 상태는 reconciliation DLQ와 uncertain 자원 예약을 유지한다.
+- 생성·편집·assistant는 기본1회이며 유료/불명확 원격 호출을 자동 재생성하지 않는다. 원격 미시작이 확실하거나 이미지의 동일 Modal job ID에서 종료가 확인되면 예약을 반환한다. 취소 요청을 수락한 응답 뒤에도 동일 job ID의 종료 확인이 필요하다. 실행 후 미확정 상태는 reconciliation DLQ와 uncertain 자원 예약을 유지한다.
 - 명시적 순서 묶음은 선행 성공 뒤에만 후속을 실행한다. 실패·취소·포기·상세 TTL 만료로 자동 진행하지 않는다. 묶음을 끝내려면 운영자가 group cancel을 사용한다.
 - 알려진 Modal job은 관리자 reconcile로 GET 조회하고 완료된 결과만 collect 전용 새 실행으로 회수한다. 새 GPU POST나 원래 실패 row/ledger 덮어쓰기는 하지 않는다. 지원하지 않는 provider·실행 중·근거 부족은 미확정 상태로 보존한다.
+
+## 외부 생성 배치
+
+공개 API `3.2.0`의 배치는 이미지·영상·오디오 중 한 매체의 모델 하나를 사용한다. 접수 JSON은 `type`, `model`, 선택적 `projectIds`, 그리고 항목별 `comboKey`와 `dynamicParams`를 받는다. 파일 입력은 모델 스키마에 따라 URL 또는 data URL로 보낸다. 기존 이미지 클라이언트는 공유 시드·해상도와 항목별 프롬프트 형식을 계속 사용할 수 있다.
+
+`EXTERNAL_IMAGE_BATCH_MAX_ITEMS`는 새 배치당 최대 항목 수이며 기본값은 500이다. 양의 정수를 지정한다. JSON 본문 상한은 1 MiB다. 미배차 항목이 있는 배치는 소유자당 4개, 전체 64개를 허용하며 이 한도에 도달하면 429 `IMAGE_BATCH_BACKLOG_FULL`을 반환한다. 실행 큐가 포화되면 수락한 배치는 DB에서 대기한다. 공유 큐가 활성화돼 있고 기존 소유자·모델·전역 한도에 여유가 있을 때 배차한다.
+
+응답이 유실되면 최초 접수 또는 재시도에 보낸 API 키와 `Idempotency-Key`, 본문을 그대로 사용해 응답을 다시 받는다. `GET /api/external/generations/batches/{batchId}`에서 comboKey별 상태, requestId, 매체별 결과 URL(`images`, `videos`, `audios`) 또는 안전한 실패 코드를 확인한다. 운영자는 requestId로 공통 큐와 DLQ를 찾을 수 있다. `reconciliation_required`는 관리자 reconcile로 원격 종료를 먼저 확인한다. 외부 배치 항목의 확정 실패는 배치 retry 경로에서 새 시도로 등록하며 원격 완료가 확인된 이미지 저장 실패는 기존 Modal 결과를 회수한다.
+
+앱과 worker를 교체하기 전에 배치 매체 및 파일 준비 상태를 추가하는 DB 마이그레이션을 적용한다. 기존 배치는 이미지로 읽힌다. 파일 준비 중인 항목은 대기 상태이며, worker가 중단되면 준비 임대가 만료된 뒤 다시 처리한다.
 
 ## DLQ 운영
 

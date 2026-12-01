@@ -124,6 +124,71 @@ model ImageGenerationBatch {
   generations ImageGeneration[]
 }
 
+enum ExternalImageBatchAttemptState {
+  waiting
+  submitted
+  failed
+}
+
+model ExternalImageBatch {
+  id              String   @id
+  ownerEmail      String
+  apiKeyId        String
+  idempotencyHash String
+  payloadHash     String
+  modelKey        String
+  mediaType       MediaType @default(image)
+  projectIds      String[]
+  createdAt       DateTime @default(now())
+  nextDispatchAt  DateTime @default(now())
+  items           ExternalImageBatchItem[]
+  retries         ExternalImageBatchRetry[]
+
+  @@unique([ownerEmail, apiKeyId, idempotencyHash])
+  @@index([nextDispatchAt, id])
+}
+
+model ExternalImageBatchItem {
+  id       String                  @id
+  batchId  String
+  comboKey String
+  position Int
+  payload  Json
+  pendingInputFiles Json?
+  inputPreparationToken String?
+  inputPreparationUntil DateTime?
+  batch    ExternalImageBatch      @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  attempts ExternalImageBatchAttempt[]
+
+  @@unique([batchId, comboKey])
+  @@unique([batchId, position])
+}
+
+model ExternalImageBatchAttempt {
+  id               String                         @id
+  itemId           String
+  ordinal          Int
+  state            ExternalImageBatchAttemptState @default(waiting)
+  requestId        String                         @unique
+  errorCode        String?
+  collectRequestId String?
+  collectJobId     String?
+  item             ExternalImageBatchItem         @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, ordinal])
+  @@index([state, itemId])
+}
+
+model ExternalImageBatchRetry {
+  batchId         String
+  idempotencyHash String
+  payloadHash     String
+  result          Json
+  batch           ExternalImageBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@id([batchId, idempotencyHash])
+}
+
 model ImageGeneration {
   id                String                 @id @default(cuid())
   requestId         String                 @unique

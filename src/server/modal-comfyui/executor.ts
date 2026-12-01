@@ -67,7 +67,7 @@ export async function executeModalJob(
  let jobId=record.jobId;
  let phase="input.prepare";
  let submitAttempted=false;
- let completed=false;
+ let terminalStatus: ModalApiError["remoteStatus"];
  let submission=record.submission as ModalSubmission|null;
  const remaining=()=>{if(dependencies.signal?.aborted)throw new ModalApiError("MODAL_ABORTED");if(now()>=deadline) throw new ModalApiError("MODAL_TIMEOUT");};
  async function retry<T>(fn:()=>Promise<T>):Promise<T> {
@@ -124,9 +124,9 @@ export async function executeModalJob(
    phase="job.poll";
    const job=responseContract(jobSchema,await retry(()=>client.json("/api/jobs/"+jobId)),"STATUS");
    if(job.id!==jobId) throw new ModalApiError("MODAL_JOB_MISMATCH");
-   if(job.status==="completed") {completed=true;break;}
+    if(job.status==="completed") {terminalStatus=job.status;break;}
    if(job.status==="failed" || job.status==="cancelled") {
-    completed=true; // terminal remote jobs do not need cancellation
+     terminalStatus=job.status;
     throw new ModalApiError(job.error==="OUTPUT_SYNC_TIMEOUT"?"MODAL_OUTPUT_SYNC_TIMEOUT":"MODAL_JOB_"+job.status.toUpperCase());
    }
    await sleep(Math.min(2500,Math.max(1,deadline-now())));
@@ -188,20 +188,20 @@ export async function executeModalJob(
   if(!jobId && submitAttempted && submission) {
    try {jobId=jobSchema.parse(await submit()).id;await repository.save(requestId,record.lease,{jobId});} catch {}
   }
-  let stopped=completed||!submitAttempted&&!jobId;
-  if(jobId && !completed && !(error instanceof ModalApiError && ["MODAL_JOB_FAILED","MODAL_JOB_CANCELLED"].includes(error.code))) {
+   if(jobId && !terminalStatus) {
    try {
     const cancellation=dependencies.client??createModalClient(30_000,limits);
     await cancellation.json("/api/jobs/"+jobId,{method:"DELETE"});
-    if(dependencies.generationOnly)stopped=true;
-    else {
      const status=jobSchema.parse(await cancellation.json("/api/jobs/"+jobId));
-     stopped=status.id===jobId&&["failed","cancelled","completed"].includes(status.status);
-     if(!stopped)throw new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED");
-    }
+     if(status.id!==jobId || (status.status!=="failed" && status.status!=="cancelled" && status.status!=="completed"))
+      throw new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED");
+     terminalStatus=status.status;
    } catch(cancelError) {logSafeError("modal.cancel.failed",cancelError,{requestId,jobId,provider:"modal_comfyui",phase:"job.cancel"});const failure=new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED",false,{cause:error});failure.remoteStopped=false;throw failure;}
   }
-  if(error instanceof ModalApiError)error.remoteStopped=stopped;
+   if(error instanceof ModalApiError) {
+    error.remoteStopped=Boolean(terminalStatus)||!submitAttempted&&!jobId;
+    error.remoteStatus=terminalStatus;
+   }
   throw error;
  } finally {await repository.release(requestId,record.lease);}
 }

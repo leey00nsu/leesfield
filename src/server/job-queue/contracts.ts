@@ -65,4 +65,5 @@ export type QueueFailure = {
   /** Must be backed by provider/process evidence, never just lease expiry. */
   executionStopped: boolean;
   remoteEvidenceRef?: string;
+  remoteCompletion?: { status: "completed"; requestId: string; jobId: string };
 };

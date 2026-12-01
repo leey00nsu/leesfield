@@ -10,8 +10,17 @@ import type { VideoGenerationFormValues } from "@/features/video-generation/mode
 import { QueueContractError } from "../contracts";
 import type { QueueExecutionContext } from "../job-queue-handler";
 
-export async function collectionDirective(job: QueueJob) {
-  if (job.executionId === job.sourceId) return null;
+export async function collectionDirective(job: QueueJob, externalRequestId?: string) {
+  if (job.executionId === job.sourceId) {
+    if (!externalRequestId) return null;
+    const attempt = await prisma.externalImageBatchAttempt.findUnique({
+      where: { requestId: externalRequestId },
+      select: { collectRequestId: true, collectJobId: true },
+    });
+    if (!attempt?.collectRequestId && !attempt?.collectJobId) return null;
+    if (!attempt.collectRequestId || !attempt.collectJobId) throw new QueueContractError("QUEUE_COLLECTION_REFERENCE_MISSING");
+    return { requestId: attempt.collectRequestId, jobId: attempt.collectJobId };
+  }
   const action = await prisma.queueAdminAction.findFirst({ where: { jobId: job.id, action: "redrive", outcome: "succeeded",
     after: { path: ["cycle"], equals: job.cycle } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
   const directive = action?.after as { mode?: string; executionId?: string; collectionRequestId?: string; collectionJobId?: string } | null;

@@ -1,5 +1,6 @@
 import type { OpenApiDocument, OpenApiSchema } from "./openapi-types";
 import { externalOperationPermissions, externalOperationAdditionalPermissions } from "@/shared/api/platform-permissions";
+import { externalImageBatchPaths } from "@/shared/api/external-image-batch-contract";
 import { generationBodyLimitBytes, bodyReadTimeoutMs, maxExternalFiles, maxExternalFileBytes, maxExternalTotalFileBytes } from "@/shared/api/request-limits";
 
 const defaultActions: Record<string, string> = {
@@ -74,7 +75,7 @@ export function applyApiReferenceMetadata(document: OpenApiDocument, translation
       if (!operation.description?.includes("\n") && !translations?.parameters) operation.description = defaultActions[key] ?? operation.description;
       operation["x-required-permissions"] = [externalOperationPermissions[key], ...(externalOperationAdditionalPermissions[key] ?? [])];
       operation["x-resource-scope"] = path.startsWith("/api/external/admin/") ? "global"
-        : path === "/api/external/generations/{requestId}" ? "account-and-api-key"
+        : path === "/api/external/generations/{requestId}" || Object.values(externalImageBatchPaths).includes(path) ? "account-and-api-key"
         : path.startsWith("/api/external/models") ? "catalog" : "owner";
       const note = translations?.notes?.[key] ?? defaultNotes[key];
       operation["x-usage-notes"] = note ? note.split(/\n\s*\n/) : [];
@@ -87,12 +88,14 @@ export function applyApiReferenceMetadata(document: OpenApiDocument, translation
         };
         if (!translations) operation["x-usage-notes"] = ["Use the model input schema to build dynamicParams. Set projectIds to assign each saved output to those projects. In multipart requests, send projectIds as a JSON array string."];
       }
-      if (method === "post" && (path === "/api/external/generations" || path === "/api/external/assets/uploads")) {
+      if (method === "post" && (path === "/api/external/generations" || path === "/api/external/assets/uploads" || path === externalImageBatchPaths.submit)) {
         operation["x-conditional-permissions"] = [
           ...(operation["x-conditional-permissions"] ?? []),
           { field: "projectIds", permission: "assets:update", condition: "nonempty" },
         ];
       }
+      if (path === externalImageBatchPaths.retry)
+        operation["x-conditional-permissions"] = [{ field: "batch.projectIds", permission: "assets:update", condition: "nonempty" }];
       if (path === "/api/external/generations/{requestId}" && !note)
         operation["x-usage-notes"] = ["Use the same account and API key that created the job. Each saved output includes its assetId when available."];
       if (path.startsWith("/api/external/monitoring/")) {

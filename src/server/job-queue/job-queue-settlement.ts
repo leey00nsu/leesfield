@@ -83,7 +83,10 @@ export async function failQueueAttemptTx(
         jobId: job.id, failedAttemptId: attemptId,
         classification: uncertain ? "reconciliation" : "terminal",
         safeErrorCode: code, phase: classified.phase,
-        detail: { cycle: attempt.cycle, cycleOrdinal: attempt.cycleOrdinal, maxAttempts: job.maxAttempts },
+        detail: {
+          cycle: attempt.cycle, cycleOrdinal: attempt.cycleOrdinal, maxAttempts: job.maxAttempts,
+          ...(failure.remoteCompletion ? { reconciliation: failure.remoteCompletion } : {}),
+        },
       },
     });
   }

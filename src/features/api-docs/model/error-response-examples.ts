@@ -29,6 +29,7 @@ function examplesFor(path: string, method: string, status: string): Record<strin
   const admin = path.startsWith("/api/external/admin/models");
   const nodeSubmission = spaces && method === "post" && path.endsWith("/executions");
   const generationSubmission = method === "post" && path === "/api/external/generations";
+  const imageBatchWrite = method === "post" && path.startsWith("/api/external/generations/batches");
 
   if (status === "400") {
     if (history) message = path.includes("{historyId}") ? "INVALID_QUERY" : "INVALID_HISTORY_CURSOR";
@@ -47,11 +48,13 @@ function examplesFor(path: string, method: string, status: string): Record<strin
     if (history) message = "HISTORY_ACTIVE";
     else if (presets) message = "PRESET_CONFLICT";
     else if (assets) message = "MEDIA_UPLOAD_CONFIRMING";
-    else if (generationSubmission) message = "IDEMPOTENCY_CONFLICT";
+    else if (generationSubmission || imageBatchWrite) message = "IDEMPOTENCY_CONFLICT";
     else if (spaces) message = method === "patch" ? "ASSISTANT_SELECTION_CONFLICT"
       : method === "delete" ? "GRAPH_ACTIVE_EXECUTION" : "GRAPH_VERSION_CONFLICT";
   }
   const examples: Record<string, ErrorExample> = { [message]: { value: { message } } };
+  if (imageBatchWrite && status === "429")
+    examples.IMAGE_BATCH_BACKLOG_FULL = { value: { message: "IMAGE_BATCH_BACKLOG_FULL" } };
   if (status === "409" && nodeSubmission) {
     examples.IDEMPOTENCY_CONFLICT = { value: { message: "IDEMPOTENCY_CONFLICT" } };
     examples.NODE_GENERATION_ACTIVE = { value: { message: "NODE_GENERATION_ACTIVE" } };
