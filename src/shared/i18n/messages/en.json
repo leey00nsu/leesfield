@@ -1385,7 +1385,7 @@
       "paths": {
         "generation": "Start an image, video or audio generation job.",
         "status": "Get a generation job's status and results.",
-        "imageBatchSubmit": "Submit ordered items for one image, video or audio model. Set type and model on the batch, and use the selected model schema for each item's dynamicParams. Send file inputs as URLs or data URLs. The image format with shared seed and dimensions remains supported. The default limit is 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS).",
+        "imageBatchSubmit": "Submit ordered items for one image, video or audio model. Set type and model on the batch, and use the selected model schema for each item's dynamicParams. Send file inputs as URLs or data URLs. The image format with shared seed and dimensions remains supported. The default limit is 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS). Batch-capable Modal image models use one provider submission and apply the lower of the server and catalog limits.",
         "imageBatchStatus": "Get each comboKey's status with the API key that created the batch. Completed items include URLs in images, videos or audios according to the model type.",
         "imageBatchRetry": "Retry the selected confirmed failures in the same batch. Each comboKey reports acceptance or a rejection reason.",
         "models": "List available image, video and audio models.",

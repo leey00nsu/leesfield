@@ -21,7 +21,7 @@ export const externalImageBatchSubmitSchema = z.strictObject({
   items: z.array(z.strictObject({
     comboKey,
     prompt: z.string().min(1).refine(value => value.trim().length > 0),
-  })).min(1).describe("Default maximum 500 items. The server can configure the limit through EXTERNAL_IMAGE_BATCH_MAX_ITEMS."),
+  })).min(1).describe("Default maximum 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS). A batch-capable Modal model can advertise a lower limit."),
 });
 
 export const externalGenerationBatchSubmitSchema = externalGenerationRequestSchema.pick({
@@ -30,7 +30,7 @@ export const externalGenerationBatchSubmitSchema = externalGenerationRequestSche
   items: z.array(z.strictObject({
     comboKey,
     dynamicParams: externalGenerationRequestSchema.shape.dynamicParams,
-  })).min(1).describe("Default maximum 500 items. Set EXTERNAL_IMAGE_BATCH_MAX_ITEMS on the server to change the limit."),
+  })).min(1).describe("Default maximum 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS). A batch-capable Modal model can advertise a lower limit."),
 });
 
 export const externalBatchSubmitSchema = z.union([

@@ -8,8 +8,21 @@ import { mediaUploadLimits } from "@/shared/media-assets/media-upload-limits.mjs
 export class ModalApiError extends Error {
  remoteStopped?:boolean;
  remoteStatus?:"completed"|"failed"|"cancelled";
+ retryAfterMs?:number;
  constructor(public code:string,public retryable=false, options?: ErrorOptions) {super(code, options);this.name="ModalApiError";}
 }
+
+function parseRetryAfter(value: string | null) {
+ if (!value) return undefined;
+ if (/^\d+$/.test(value)) {
+  const milliseconds = Number(value) * 1000;
+  return Number.isSafeInteger(milliseconds) ? milliseconds : undefined;
+ }
+ const timestamp = Date.parse(value);
+ return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : undefined;
+}
+
+const batchReadPath = /^\/api\/batches\/[a-zA-Z0-9_-]{1,160}(?:\/items\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\/assets\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})?$/;
 export function modalConnection() {
  const value=process.env.MODAL_COMFY_URL, key=process.env.MODAL_COMFY_API_KEY;
  if(!value || !key) throw new ModalApiError("MODAL_NOT_CONFIGURED");
@@ -42,7 +55,8 @@ export function createModalClient(timeoutMs=30_000, options: Partial<z.infer<typ
  const deadline=Date.now()+timeoutMs;
  const remaining=()=>Math.max(1,deadline-Date.now());
  async function requestUnobserved(path:string,init:RequestInit={},limit=2*1024*1024,allowEmpty=false) {
-  if(!/^\/(health|api\/(workflows|jobs|uploads))(\/[-a-zA-Z0-9_]+)*$/.test(path)) throw new ModalApiError("MODAL_PATH_INVALID");
+  if(!/^\/(health|api\/(workflows|jobs|uploads))(\/[-a-zA-Z0-9_]+)*$/.test(path)
+    && !((!init.method || init.method==="GET") && batchReadPath.test(path))) throw new ModalApiError("MODAL_PATH_INVALID");
   const requestLimit=path.startsWith("/api/uploads/") && init.method==="POST"?limits.upload_timeout_ms:limits.request_timeout_ms;
   const timer=AbortSignal.timeout(init.method==="DELETE"?30_000:Math.min(remaining(),requestLimit));
   try {
@@ -51,10 +65,12 @@ export function createModalClient(timeoutMs=30_000, options: Partial<z.infer<typ
     redirect:"error",signal:signal&&init.method!=="DELETE"?AbortSignal.any([timer,signal]):timer,
    });
    if(!response.ok) {
+    const error = new ModalApiError("MODAL_HTTP_"+response.status,response.status===429 || response.status>=500);
+    if (response.status===429) error.retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
     await response.body?.cancel();
-    throw new ModalApiError("MODAL_HTTP_"+response.status,response.status===429 || response.status>=500);
+    throw error;
    }
-   return {bytes:await readModalBytes(response,limit,allowEmpty),mime:response.headers.get("content-type")?.split(";")[0].toLowerCase()};
+   return {bytes:await readModalBytes(response,limit,allowEmpty),mime:response.headers.get("content-type")?.split(";")[0].toLowerCase(),status:response.status};
   } catch(error) {
    if(error instanceof ModalApiError) throw error;
    throw new ModalApiError(timer.aborted?"MODAL_TIMEOUT":"MODAL_NETWORK",true,{cause:error});
@@ -63,19 +79,29 @@ export function createModalClient(timeoutMs=30_000, options: Partial<z.infer<typ
   async function request(path:string,init:RequestInit={},limit=2*1024*1024,allowEmpty=false) {
    return measureProvider("modal", () => requestUnobserved(path, init, limit,allowEmpty));
   }
- async function json(path:string,init:RequestInit={}) {
+ async function jsonResponse(path:string,init:RequestInit={}) {
   const result=await request(path,init);
-  try {return JSON.parse(result.bytes.toString()) as unknown;} catch(error) {throw new ModalApiError("MODAL_RESPONSE_INVALID",false,{cause:error});}
+  try {return {status:result.status, body:JSON.parse(result.bytes.toString()) as unknown};} catch(error) {throw new ModalApiError("MODAL_RESPONSE_INVALID",false,{cause:error});}
  }
  return {
-  origin:connection.origin,json,
+  origin:connection.origin,
+  json:async (path:string,init:RequestInit={}) => (await jsonResponse(path,init)).body,
+  jsonResponse,
+  async downloadBatchImage(path:string,limit:number) {
+   if (!batchReadPath.test(path) || !path.includes("/assets/")) throw new ModalApiError("MODAL_PATH_INVALID");
+   const {bytes,mime}=await request(path,{},limit);
+   if (mime!=="image/png" || (await fileTypeFromBuffer(bytes))?.mime!=="image/png")
+    throw new ModalApiError("MODAL_OUTPUT_MEDIA");
+   return {buffer:bytes,contentType:"image/png" as const,bytes:bytes.length};
+  },
   async upload(source:string,media:"image"|"video"|"audio"="image",idempotencyKey?:string) {
    const input=await resolveInputImageBuffer(source,{invalidErrorCode:"MODAL_INPUT_INVALID",tooLargeErrorCode:"MODAL_INPUT_TOO_LARGE",timeoutMs:Math.min(remaining(),limits.upload_timeout_ms),maxBytes:Math.min(limits.max_input_bytes,mediaUploadLimits()[media])});
    const file=await fileTypeFromBuffer(input.buffer);
    if(!file || !file.mime.startsWith(media+"/") || normalizeModalMime(file.mime)!==normalizeModalMime(input.mime)) throw new ModalApiError("MODAL_IMAGE_INVALID");
    const form=new FormData();
    form.append("file",new Blob([new Uint8Array(input.buffer)],{type:file.mime}),"input."+file.ext);
-   const result=z.object({name:z.string().regex(/^[a-zA-Z0-9_.-]+$/).max(160),media_type:z.literal(media)}).parse(await json("/api/uploads/"+media,{method:"POST",headers:idempotencyKey?{"Idempotency-Key":idempotencyKey}:undefined,body:form}));
+   const response=await jsonResponse("/api/uploads/"+media,{method:"POST",headers:idempotencyKey?{"Idempotency-Key":idempotencyKey}:undefined,body:form});
+   const result=z.object({name:z.string().regex(/^[a-zA-Z0-9_.-]+$/).max(160),media_type:z.literal(media)}).parse(response.body);
    if(result.name==="." || result.name==="..") throw new ModalApiError("MODAL_UPLOAD_INVALID");
    return result.name;
   },
@@ -92,5 +118,5 @@ export function createModalClient(timeoutMs=30_000, options: Partial<z.infer<typ
   },
  };
 }
-export type ModalClient=ReturnType<typeof createModalClient>;
+export type ModalClient=Pick<ReturnType<typeof createModalClient>,"origin"|"json"|"upload"|"download">;
 function normalizeModalMime(value:string){return ({"audio/x-wav":"audio/wav","audio/wave":"audio/wav","audio/x-flac":"audio/flac","audio/mp3":"audio/mpeg"} as Record<string,string>)[value]??value;}

@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import type { ImageGenerationFormValues } from "@/features/image-generation/model/image-generation-schema";
 import { defaultExternalImageBatchMaxItems, type ExternalBatchSubmit, type ExternalImageBatchSubmit } from "@/shared/api/external-image-batch-contract";
 import { getGradioContract } from "@/shared/model-catalog/gradio-contract";
+import { modalConfigSchema } from "@/shared/model-catalog/modal-comfyui-contract";
 import { getExternalModelInput } from "@/server/external-api/model-input";
 import { decodeBase64DataUrl } from "@/server/http/bounded-io";
 import { getModelCatalog } from "@/server/model-catalog/catalog-service";
@@ -22,6 +23,12 @@ export function externalImageBatchMaxItems() {
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 1)
     throw new ExternalImageBatchError("IMAGE_BATCH_LIMIT_MISCONFIGURED", 503);
   return limit;
+}
+
+function nativeModalConfig(model: Awaited<ReturnType<typeof getModelCatalog>>[number]) {
+  if (model.type !== "image" || model.provider !== "modal_comfyui") return undefined;
+  const config = modalConfigSchema.parse(model.providerConfig);
+  return config.workflow.batch ? config : undefined;
 }
 
 export async function prepareExternalImageBatch(input: ExternalImageBatchSubmit) {
@@ -62,7 +69,7 @@ export async function prepareExternalImageBatch(input: ExternalImageBatchSubmit)
       }
       return JSON.parse(JSON.stringify(payload)) as Prisma.InputJsonObject;
     });
-    return { modelKey: model.key, payloads };
+    return { modelKey: model.key, payloads, modalConfig: nativeModalConfig(model) };
   } catch (error) {
     if (error instanceof ExternalImageBatchError) throw error;
     throw new ExternalImageBatchError("INVALID_MODEL_INPUT", 400);
@@ -71,8 +78,8 @@ export async function prepareExternalImageBatch(input: ExternalImageBatchSubmit)
 
 export async function prepareExternalBatch(input: ExternalBatchSubmit) {
   if (!("type" in input)) {
-    const { modelKey, payloads } = await prepareExternalImageBatch(input);
-    return { modelKey, mediaType: "image" as const, items: payloads.map(payload => ({ payload })) };
+    const { modelKey, payloads, modalConfig } = await prepareExternalImageBatch(input);
+    return { modelKey, mediaType: "image" as const, items: payloads.map(payload => ({ payload })), modalConfig };
   }
 
   const model = (await getModelCatalog()).find(candidate => candidate.id === input.model && candidate.isActive);
@@ -105,7 +112,7 @@ export async function prepareExternalBatch(input: ExternalBatchSubmit) {
         ...(files.length ? { pendingInputFiles: JSON.parse(JSON.stringify(files)) as Prisma.InputJsonArray } : {}),
       };
     });
-    return { modelKey: model.key, mediaType, items };
+    return { modelKey: model.key, mediaType, items, modalConfig: nativeModalConfig(model) };
   } catch {
     throw new ExternalImageBatchError("INVALID_MODEL_INPUT", 400);
   }

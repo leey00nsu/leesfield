@@ -27,10 +27,13 @@ export const modalManagedWorkflowSchema = z.object({
  category:z.enum(["image","video","audio"]), output_media:z.array(z.enum(["image","video","audio","text"])).length(1),
  input_schema:inputSchema, advanced_schema:inputSchema,
  ui_workflow_file:z.string().optional(), job_path:z.string().optional(),
+ batch:z.object({ path:z.string(), max_items:z.number().int().positive() }).optional(),
  limits:modalExecutionLimitsSchema.partial().optional(),
  outputs:z.record(z.string(),z.object({role:z.enum(["result","preview"]),output_name:z.string().regex(/^[a-z][a-z0-9_]{0,127}$/).optional()}).strict()).optional(),
  required_outputs:z.array(z.string().min(1)).optional(),
 }).passthrough().superRefine((w,ctx)=>{
+ if(w.batch && w.batch.path!=="/api/workflows/"+w.id+"/batches")
+  ctx.addIssue({code:"custom",path:["batch","path"],message:"MODAL_BATCH_PATH_INVALID"});
  if(w.output_media[0]!=="text" && w.category!==w.output_media[0])ctx.addIssue({code:"custom",message:"MODAL_WORKFLOW_MEDIA"});
  for(const name of Object.keys(w.advanced_schema.properties)) if(name in w.input_schema.properties) ctx.addIssue({code:"custom",message:"MODAL_DUPLICATE_INPUT:"+name});
  const names=Object.values(w.outputs??{}).flatMap(output=>output.output_name?[output.output_name]:[]);

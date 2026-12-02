@@ -1,6 +1,7 @@
 import { loggedOperation, recordFailureLogContext, serverLogger } from "@/server/observability/logger";
 import {
   LeemageClient,
+  RateLimitError,
   type ConfirmRequest,
   type FileResponse,
   type UploadableFile,
@@ -27,6 +28,25 @@ export type UploadCleanupOptions = {
   requestId?: string | null;
   reason: MediaCleanupReason;
 };
+
+export async function putLeemageUpload(url: string, contentType: string, buffer: Buffer) {
+  const response = await requestRemote(url, {
+    method: "PUT",
+    headers: { "Content-Type": contentType, "Content-Length": String(buffer.byteLength) },
+    body: buffer,
+    timeoutMs: OUTBOUND_UPLOAD_TIMEOUT_MS,
+    maxBytes: MAX_UPLOAD_RESPONSE_BYTES,
+    maxRedirects: 0,
+  });
+  if (response.status === 429) {
+    const header = response.headers["retry-after"] ?? "";
+    const seconds = /^\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1_000);
+    throw new RateLimitError("LEEMAGE_UPLOAD_HTTP_429", 429, undefined, Number.isSafeInteger(seconds) ? Math.max(0, seconds) : undefined);
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`LEEMAGE_UPLOAD_HTTP_${response.status}`);
+  }
+}
 
 /**
  * Runs Leemage's presign/PUT/confirm flow with a bounded server-side PUT.
@@ -73,20 +93,7 @@ export async function uploadLeemageFile(
       cleanupRegistered = true;
     }
     phase = "storage.put";
-    const response = await requestRemote(presigned.presignedUrl, {
-      method: "PUT",
-      headers: {
-        "Content-Type": file.type,
-        "Content-Length": String(file.size),
-      },
-      body: buffer,
-      timeoutMs: OUTBOUND_UPLOAD_TIMEOUT_MS,
-      maxBytes: MAX_UPLOAD_RESPONSE_BYTES,
-      maxRedirects: 0,
-    });
-    if (response.status < 200 || response.status >= 300) {
-      throw new Error(`LEEMAGE_UPLOAD_HTTP_${response.status}`);
-    }
+    await putLeemageUpload(presigned.presignedUrl, file.type, buffer);
 
     const confirm: ConfirmRequest = {
       fileId: presigned.fileId,

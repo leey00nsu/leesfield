@@ -13,6 +13,7 @@ import { prisma } from "@/server/db/prisma";
 import { hashIdempotencyKey, hashSubmissionPayload, submissionScope } from "@/server/generation-admission/submission-ledger";
 import { queueDatabaseNow, withQueueTransaction } from "@/server/job-queue/job-queue-transaction";
 import { markQueueWorkTx } from "@/server/job-queue/job-queue-wakeup";
+import { MODAL_IMAGE_BATCH_JOB_PREFIX } from "@/server/job-queue/modal-image-batch-job";
 import { requireOwnedAssetProjects } from "@/server/media-assets/asset-project-placement";
 import { ExternalImageBatchError, externalImageBatchMaxItems, prepareExternalBatch } from "./external-image-batch-input";
 
@@ -56,7 +57,9 @@ export async function submitExternalImageBatch(caller: Caller, key: string, inpu
   if (new Set(input.items.map(item => item.comboKey)).size !== input.items.length)
     throw new ExternalImageBatchError("IMAGE_BATCH_DUPLICATE_COMBO_KEY", 400);
   requireProjectPermission(caller, projectIds);
-  const { modelKey, mediaType, items: preparedItems } = await prepareExternalBatch(input);
+  const { modelKey, mediaType, items: preparedItems, modalConfig } = await prepareExternalBatch(input);
+  if (modalConfig?.workflow.batch && input.items.length > modalConfig.workflow.batch.max_items)
+    throw new ExternalImageBatchError("IMAGE_BATCH_ITEM_LIMIT", 400);
   const items = input.items.map((item, position) => ({
     id: randomUUID(), comboKey: item.comboKey, position, ...preparedItems[position]!,
   }));
@@ -68,7 +71,10 @@ export async function submitExternalImageBatch(caller: Caller, key: string, inpu
     const ownedWaiting = await tx.externalImageBatch.count({ where: { ...hasWaitingItems, ownerEmail: scope.ownerEmail } });
     if (ownedWaiting >= 4 || waiting >= 64) throw new ExternalImageBatchError("IMAGE_BATCH_BACKLOG_FULL", 429);
     const id = randomUUID();
-    await tx.externalImageBatch.create({ data: { id, ...scope, idempotencyHash, payloadHash, modelKey, mediaType, projectIds } });
+    await tx.externalImageBatch.create({ data: {
+      id, ...scope, idempotencyHash, payloadHash, modelKey, mediaType, projectIds,
+      ...(modalConfig ? { modalConfig: modalConfig as Prisma.InputJsonObject } : {}),
+    } });
     await tx.externalImageBatchItem.createMany({ data: items.map(item => ({ ...item, batchId: id })) });
     await tx.externalImageBatchAttempt.createMany({
       data: items.map(item => ({ id: randomUUID(), itemId: item.id, ordinal: 1, requestId: randomUUID() })),
@@ -82,7 +88,10 @@ const latestAttempt = {
   orderBy: { ordinal: "desc" },
   take: 1,
 } as const;
-type ProjectedAttempt = ItemStatus & { collection?: { requestId: string; jobId: string } };
+type ProjectedAttempt = ItemStatus & {
+  collection?: { requestId: string; jobId: string };
+  modalCollectionAttemptId?: string;
+};
 
 function collectionFromDetail(value: Prisma.JsonValue | undefined) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -122,38 +131,69 @@ async function projectAttempts(
   const submitted = items.flatMap(({ attempts: [attempt] }) => attempt?.state === "submitted" ? [attempt.requestId] : []);
   const generations = await readBatchGenerations(tx, scope, type, submitted, projectIds);
   const { kind, sourceType, outputKey } = queueSource[type];
+  const nativeRefs = items.flatMap(({ attempts: [attempt] }) =>
+    attempt?.modalDispatchId ? [MODAL_IMAGE_BATCH_JOB_PREFIX + attempt.modalDispatchId] : []);
   const jobs = await tx.queueJob.findMany({
-    where: { kind, sourceType, sourceId: { in: generations.map(generation => generation.id) } },
+    where: { kind, sourceType, OR: [
+      { sourceId: { in: generations.map(generation => generation.id) } },
+      { snapshotRef: { in: [...new Set(nativeRefs)] } },
+    ] },
     select: {
-      sourceId: true, status: true,
+      sourceId: true, status: true, snapshotRef: true,
       attempts: { where: { reservations: { some: { releasedAt: null, disposition: "uncertain" } } }, take: 1, select: { id: true } },
       deadLetters: { orderBy: { createdAt: "desc" }, take: 1, select: { safeErrorCode: true, detail: true, classification: true } },
     },
   });
   const generationByRequest = new Map(generations.map(generation => [generation.requestId, generation]));
   const jobById = new Map(jobs.map(job => [job.sourceId, job]));
+  const jobBySnapshot = new Map(jobs.map(job => [job.snapshotRef, job]));
   return items.map(({ comboKey, attempts: [attempt] }) => {
     if (!attempt) throw new ExternalImageBatchError("IMAGE_BATCH_ATTEMPT_UNAVAILABLE", 503);
     const base = { comboKey, attempt: attempt.ordinal, retryable: false };
     if (attempt.state === "waiting") return { ...base, status: "waiting" };
+    const generation = generationByRequest.get(attempt.requestId);
+    const current = { ...base, requestId: attempt.requestId };
+    const completed = (): ProjectedAttempt => {
+      const stored = generation?.outputs.filter(({ asset }) =>
+        asset?.status === "completed" && asset.projectMemberships.length === projectIds.length,
+      ).map(({ url }) => ({ url }));
+      return stored?.length ? { ...current, status: "completed", [outputKey]: stored }
+        : { ...current, status: "failed", failureCode: "IMAGE_BATCH_RESULT_UNAVAILABLE" };
+    };
+    if (attempt.modalDispatchId) {
+      if (attempt.modalCollectedAt && generation?.status === "completed") return completed();
+      if (attempt.modalDownloadPath) {
+        return attempt.modalCollectAt ? { ...current, status: "running" } : {
+          ...current, status: "failed", failureCode: attempt.errorCode ?? "IMAGE_BATCH_RESULT_UNAVAILABLE",
+          retryable: attempt.modalRetryable === true, modalCollectionAttemptId: attempt.id,
+        };
+      }
+      if (attempt.errorCode === "QUEUE_REMOTE_STOP_NOT_CONFIRMED") return {
+        ...current, status: "reconciliation_required", failureCode: attempt.errorCode,
+      };
+      if (attempt.state === "failed") return {
+        ...current, status: "failed", failureCode: attempt.errorCode ?? "GENERATION_FAILED",
+        retryable: attempt.modalRetryable === true,
+      };
+      const job = jobBySnapshot.get(MODAL_IMAGE_BATCH_JOB_PREFIX + attempt.modalDispatchId);
+      if (job?.status === "reconciliation_required" || job?.attempts.length) return {
+        ...current, status: "reconciliation_required", failureCode: "QUEUE_REMOTE_STOP_NOT_CONFIRMED",
+      };
+      if (job?.status === "ready" || job?.status === "retry_wait" || job?.status === "suspended")
+        return { ...current, status: "queued" };
+      if (job?.status === "active") return { ...current, status: "running" };
+      return { ...current, status: "failed", failureCode: "IMAGE_BATCH_RESULT_UNAVAILABLE" };
+    }
     if (attempt.state === "failed") {
       return { ...base, status: "failed", failureCode: attempt.errorCode ?? "IMAGE_BATCH_DISPATCH_FAILED", retryable: true,
         ...(attempt.collectRequestId && attempt.collectJobId
           ? { collection: { requestId: attempt.collectRequestId, jobId: attempt.collectJobId } } : {}) };
     }
-    const generation = generationByRequest.get(attempt.requestId);
     const job = generation && jobById.get(generation.id);
-    const current = { ...base, requestId: attempt.requestId };
     if (!generation || !job) return { ...current, status: "failed", failureCode: "IMAGE_BATCH_RESULT_UNAVAILABLE" };
     if (job.status === "reconciliation_required" || job.attempts.length)
       return { ...current, status: "reconciliation_required", failureCode: "QUEUE_REMOTE_STOP_NOT_CONFIRMED" };
-    if (generation.status === "completed" && job.status === "succeeded") {
-      const stored = generation.outputs.filter(({ asset }) =>
-        asset?.status === "completed" && asset.projectMemberships.length === projectIds.length,
-      ).map(({ url }) => ({ url }));
-      return stored.length ? { ...current, status: "completed", [outputKey]: stored }
-        : { ...current, status: "failed", failureCode: "IMAGE_BATCH_RESULT_UNAVAILABLE" };
-    }
+    if (generation.status === "completed" && job.status === "succeeded") return completed();
     if (job.status === "ready" || job.status === "retry_wait" || job.status === "suspended")
       return { ...current, status: "queued" };
     if (job.status === "active") return { ...current, status: "running" };
@@ -213,11 +253,16 @@ export async function retryExternalImageBatch(caller: Caller, batchId: string, k
     const statuses = new Map((await projectAttempts(tx, batch.items, batch.projectIds, batch.mediaType, scope)).map(item => [item.comboKey, item]));
     const itemIds = new Map(batch.items.map(item => [item.comboKey, item.id]));
     const attempts: Prisma.ExternalImageBatchAttemptCreateManyInput[] = [];
+    const collections: string[] = [];
     const results: ExternalImageBatchRetryReceipt["results"] = comboKeys.map(comboKey => {
       const item = statuses.get(comboKey);
       if (!item) return { comboKey, status: "rejected", reason: "COMBO_KEY_NOT_FOUND" };
       if (!item.retryable) return { comboKey, status: "rejected", reason: item.status === "reconciliation_required"
         ? "QUEUE_REMOTE_STOP_NOT_CONFIRMED" : "IMAGE_BATCH_ITEM_NOT_RETRYABLE" };
+      if (item.modalCollectionAttemptId) {
+        collections.push(item.modalCollectionAttemptId);
+        return { comboKey, status: "accepted" };
+      }
       attempts.push({
         id: randomUUID(), requestId: randomUUID(), itemId: itemIds.get(comboKey)!, ordinal: item.attempt + 1,
         collectRequestId: item.collection?.requestId, collectJobId: item.collection?.jobId,
@@ -233,6 +278,13 @@ export async function retryExternalImageBatch(caller: Caller, batchId: string, k
       }
       await tx.externalImageBatchAttempt.createMany({ data: attempts });
       await tx.externalImageBatch.update({ where: { id: batchId }, data: { nextDispatchAt: await queueDatabaseNow(tx) } });
+      markQueueWorkTx(tx);
+    }
+    if (collections.length) {
+      await tx.externalImageBatchAttempt.updateMany({
+        where: { id: { in: collections } },
+        data: { modalCollectAt: await queueDatabaseNow(tx), modalCollectFailures: 0, errorCode: null },
+      });
       markQueueWorkTx(tx);
     }
     const result = { batchId, results };

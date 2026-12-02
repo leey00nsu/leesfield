@@ -39,6 +39,21 @@ describe("Modal managed workflow contract (external API 1.3.0)",()=>{
   expect(()=>buildModalModelDraft({...workflows[0],capability:"background_removal"})).toThrow();
   expect(modalConfigSchema.safeParse({...legacy.providerConfig,workflow:{...workflows[0],capability:"background_removal"}}).success).toBe(false);
  });
+ it("preserves the optional batch path and limit through catalog persistence",()=>{
+  const workflow = workflows.find(w => w.id === "z-image-turbo-t2i") ?? workflows.find(w => w.category === "image")!;
+  const path = "/api/workflows/" + workflow.id + "/batches";
+  const draft = buildModalModelDraft({ ...workflow, batch: { path, max_items: 500 } });
+  expect(modelCatalogInputSchema.parse(draft).providerConfig).toMatchObject({
+   workflow: { batch: { path, max_items: 500 } },
+  });
+  expect(modalConfigSchema.parse(buildModalModelDraft(workflow).providerConfig).workflow.batch).toBeUndefined();
+  for (const batch of [
+   { path, max_items: 0 },
+   { path, max_items: 1.5 },
+   { path: "https://example.modal.run" + path, max_items: 500 },
+   { path: "/api/workflows/other/batches", max_items: 500 },
+  ]) expect(() => buildModalModelDraft({ ...workflow, batch })).toThrow();
+ });
  it("preserves required file, namespace, integer precision and schema bounds",()=>{
   const raw=workflows.find(w=>w.id==="krea2-identity-edit")!;
   const contract=modalInputContract(raw);

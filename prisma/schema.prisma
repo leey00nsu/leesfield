@@ -122,6 +122,7 @@ model ImageGenerationBatch {
   ownerEmail  String
   createdAt   DateTime          @default(now())
   generations ImageGeneration[]
+  modalDispatch ModalImageBatchDispatch?
 }
 
 enum ExternalImageBatchAttemptState {
@@ -141,8 +142,10 @@ model ExternalImageBatch {
   projectIds      String[]
   createdAt       DateTime @default(now())
   nextDispatchAt  DateTime @default(now())
+  modalConfig     Json?
   items           ExternalImageBatchItem[]
   retries         ExternalImageBatchRetry[]
+  modalDispatches ModalImageBatchDispatch[]
 
   @@unique([ownerEmail, apiKeyId, idempotencyHash])
   @@index([nextDispatchAt, id])
@@ -173,10 +176,45 @@ model ExternalImageBatchAttempt {
   errorCode        String?
   collectRequestId String?
   collectJobId     String?
+  modalDispatchId  String?
+  modalDispatch    ModalImageBatchDispatch? @relation(fields: [modalDispatchId], references: [id], onDelete: Restrict)
+  modalAssetId     String?
+  modalDownloadPath String?
+  modalRetryable   Boolean?
+  modalCollectAt   DateTime?
+  modalCollectToken String?
+  modalCollectUntil DateTime?
+  modalCollectFailures Int @default(0)
+  modalCollectedAt DateTime?
   item             ExternalImageBatchItem         @relation(fields: [itemId], references: [id], onDelete: Cascade)
 
   @@unique([itemId, ordinal])
   @@index([state, itemId])
+  @@index([modalDispatchId])
+  @@index([modalCollectAt, id])
+}
+
+model ModalImageBatchDispatch {
+  id               String                  @id
+  imageBatch       ImageGenerationBatch    @relation(fields: [id], references: [id], onDelete: Restrict)
+  batchId          String
+  batch            ExternalImageBatch      @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  idempotencyKey   String                  @unique
+  origin           String?
+  principalHash    String?
+  body             String?
+  firstPostAt      DateTime?
+  remoteId         String?                 @unique
+  statusPath       String?
+  remoteVersion    String?
+  endedAt          DateTime?
+  attempts         ExternalImageBatchAttempt[]
+  @@index([batchId])
+}
+
+model ModalBatchRateLimit {
+  connectionHash   String   @id
+  retryAt          DateTime
 }
 
 model ExternalImageBatchRetry {

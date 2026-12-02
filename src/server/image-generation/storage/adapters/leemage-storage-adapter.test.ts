@@ -88,4 +88,37 @@ describe("leemageStorageAdapter", () => {
       expect(request.variants).toEqual([{sizeLabel: "source", format: "webp"}]);
     }
   });
+
+  it("matches bulk upload results by identity and reuses a confirmed file on replay", async () => {
+    const buffer = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZWQAAAAASUVORK5CYII=", "base64");
+    const put = vi.fn().mockResolvedValue({ status: 200, headers: {}, body: Buffer.alloc(0) });
+    const bulkPresign = vi.fn()
+      .mockResolvedValueOnce({ results: [
+        { index: 1, item_id: "request-b", status: "error", error: { code: "QUOTA_EXCEEDED" } },
+        { index: 0, item_id: "request-a", status: "upload_ready", fileId: "file-a", presignedUrl: "https://upload.example/a" },
+      ] })
+      .mockResolvedValueOnce({ results: [{ index: 0, item_id: "request-a", status: "already_confirmed", fileId: "file-a" }] });
+    const bulkConfirm = vi.fn().mockResolvedValue({ results: [{ index: 0, fileId: "file-a", status: "confirmed" }] });
+    const get = vi.fn().mockResolvedValue({
+      id: "file-a", url: "https://cdn.example.com/a.png", mimeType: "image/png", size: buffer.length, variants: [],
+    });
+    vi.doMock("leemage-sdk", () => ({ LeemageClient: class { files = { bulkPresign, bulkConfirm, get }; } }));
+    vi.doMock("@/server/http/safe-remote", () => ({ requestRemote: put }));
+    Object.assign(process.env, { LEEMAGE_API_KEY: "test-key", LEEMAGE_PROJECT_ID: "project-id" });
+    const { uploadModalBatchImages } = await import("./leemage-storage-adapter");
+    const protect = vi.fn().mockResolvedValue(undefined);
+    const upload = { requestId: "request-a", output: { buffer, contentType: "image/png" }, width: 256, height: 256, protect };
+
+    const first = await uploadModalBatchImages([upload, { ...upload, requestId: "request-b" }]);
+    expect(first.get("request-a")).toMatchObject({ status: "fulfilled", value: { storageObjectId: "file-a", width: 1, height: 1 } });
+    expect(first.get("request-b")).toEqual({ status: "rejected", reason: new Error("LEEMAGE_BULK_QUOTA_EXCEEDED") });
+    expect(bulkConfirm).toHaveBeenCalledWith("project-id", {
+      items: [{ fileId: "file-a", variants: [{ sizeLabel: "source", format: "webp" }] }],
+    }, { timeout: 45_000 });
+    expect(protect).toHaveBeenCalledWith("file-a", undefined);
+    expect((await uploadModalBatchImages([upload])).get("request-a")).toEqual(first.get("request-a"));
+    expect(bulkPresign.mock.calls[1]?.[1].items[0]).toEqual(bulkPresign.mock.calls[0]?.[1].items[0]);
+    expect(bulkConfirm).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledOnce();
+  });
 });

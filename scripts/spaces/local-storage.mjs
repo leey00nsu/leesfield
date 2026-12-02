@@ -117,11 +117,23 @@ export async function startLocalStorage({ browserHttps = false } = {}) {
         file.result = { id: input.fileId, name: input.fileName, mimeType: input.contentType, isImage, size: input.fileSize, url: objectUrl(input.fileId), variants, ...(file.thumbnail ? { thumbnail: file.thumbnail } : {}), projectId, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
         file.confirmed = true; counters.confirm++; return json(response, { message: "Confirmed", file: file.result });
       }
-      const deletion = url.pathname.match(new RegExp(`^${base}/files/([^/]+)$`));
-      if (deletion && request.method === "DELETE") {
-        const file = files.get(deletion[1]); if (!file) return fail(response, 404);
-        files.delete(deletion[1]); await Promise.all([join(directory, deletion[1]), ...Object.values(file.parts).map(part => part.path)].map(path => rm(path, { force: true })));
-        counters.delete++; response.writeHead(204).end(); return;
+      if (url.pathname === `${base}/files/bulk-delete` && request.method === "POST") {
+        let payload;
+        try { payload = JSON.parse((await body(request, 8192)).toString()); }
+        catch { return fail(response, 400); }
+        const fileIds = payload?.fileIds;
+        if (!Array.isArray(fileIds) || fileIds.length < 1 || fileIds.length > 100
+          || fileIds.some(id => typeof id !== "string" || !id)) return fail(response, 400);
+        const ids = [...new Set(fileIds)];
+        if (ids.some(id => !files.has(id))) return fail(response, 404);
+        const paths = ids.flatMap(id => {
+          const file = files.get(id);
+          files.delete(id);
+          return [join(directory, id), ...Object.values(file.parts).map(part => part.path)];
+        });
+        await Promise.all(paths.map(path => rm(path, { force: true })));
+        counters.delete += ids.length;
+        return json(response, { message: "Files deleted successfully." });
       }
       return fail(response, 404);
     } catch { if (!response.headersSent) fail(response, 500); else response.destroy(); }

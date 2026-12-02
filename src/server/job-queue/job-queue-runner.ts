@@ -11,6 +11,7 @@ import { settleQueueSuccess, settleQueueFailure } from "./job-queue-settlement";
 import { recoverExpiredQueueAttempts } from "./job-queue-recovery";
 import { serverLogger, withLogContext } from "@/server/observability/logger";
 import { recordWorkerFailure } from "@/server/observability/metrics";
+import { modalImageBatchDispatchId } from "./modal-image-batch-job";
 
 export function createQueueRunner(handlers: readonly QueueHandler[], options: {
   heartbeatMs?: number;
@@ -65,6 +66,11 @@ export function createQueueRunner(handlers: readonly QueueHandler[], options: {
       const outcome = await settleQueueSuccess(claimed.lease, handler, result);
       serverLogger.info("queue.job.settled", { phase: "settle", outcome });
     } catch (error) {
+      if (modalImageBatchDispatchId(claimed.job) && controller.signal.aborted
+        && (controller.signal.reason as Error & { code?: string } | undefined)?.code !== "QUEUE_CANCEL_REQUESTED") {
+        // The expired lease can be reclaimed without starting another remote execution.
+        return;
+      }
       try {
         const classified = handler.classifyFailure(error, claimed.job);
         recordWorkerFailure("shared." + claimed.job.kind);

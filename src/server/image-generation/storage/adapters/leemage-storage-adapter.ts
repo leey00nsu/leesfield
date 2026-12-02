@@ -23,6 +23,8 @@ import {
 } from "@/server/http/bounded-io";
 import { mapWithConcurrency } from "@/server/http/bounded-body";
 import { uploadLeemageFile } from "@/server/shared/leemage-bounded-upload";
+import { uploadLeemageFilesInBulk } from "@/server/shared/leemage-bulk-upload";
+import type { BinaryMediaOutput } from "@/server/media-assets/binary-media-output";
 
 const PLACEHOLDER_FILE = "sample-image.png";
 const MISSING_LEEMAGE_MESSAGE =
@@ -170,6 +172,38 @@ function mapFileToImage(file: FileResponse, width: number, height: number) {
 function mapFileToArtifact(file: FileResponse, width: number, height: number, isAnimated: boolean | null = null): GeneratedMediaArtifact {
   const { url, ...metadata } = mapUploadedImage(file, { width, height, isAnimated });
   return { type: "image", storageProvider: "leemage", storageObjectId: file.id, storageUrl: url, ...metadata, durationMs: null };
+}
+
+export async function uploadModalBatchImages(images: Array<{
+  requestId: string;
+  output: BinaryMediaOutput;
+  width: number;
+  height: number;
+  protect: (fileId: string, expiresAt?: string) => Promise<void>;
+}>) {
+  const client = getLeemageClient();
+  const { projectId } = getLeemageConfig();
+  const uploads = images.map(({ requestId, output, width, height, protect }) => ({
+    itemId: requestId,
+    fileName: leemageFileName(requestId + "-1.png"),
+    ...output,
+    ...(mediaInspectionInternals.imageDimensions(output.buffer, output.contentType) ?? { width, height }),
+    ...imageUploadOptions(output.contentType),
+    protect,
+  }));
+  const files = await uploadLeemageFilesInBulk(client, projectId, uploads);
+  return new Map(uploads.map((upload): [string, PromiseSettledResult<GeneratedMediaArtifact>] => {
+    const file = files.get(upload.itemId);
+    if (!file) throw new Error("LEEMAGE_BULK_RESULT_MISSING");
+    if (file.status === "rejected") return [upload.itemId, file];
+    try {
+      return [upload.itemId, { status: "fulfilled", value: mapFileToArtifact(
+        file.value, upload.width, upload.height, detectImageAnimation(upload.buffer, upload.contentType),
+      ) }];
+    } catch (reason) {
+      return [upload.itemId, { status: "rejected", reason }];
+    }
+  }));
 }
 
 export async function uploadGeneratedImages(

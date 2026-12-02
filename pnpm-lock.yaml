@@ -111,8 +111,8 @@ importers:
         specifier: 3.10.1
         version: 3.10.1
       leemage-sdk:
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.6.0
+        version: 0.6.0
       lucide-react:
         specifier: ^0.562.0
         version: 0.562.0(react@19.2.3)
@@ -3600,8 +3600,8 @@ packages:
     resolution: {integrity: sha512-MbjN408fEndfiQXbFQ1vnd+1NoLDsnQW41410oQBXiyXDMYH5z505juWa4KUE1LqxRC7DgOgZDbKLxHIwm27hA==}
     engines: {node: '>=0.10'}
 
-  leemage-sdk@0.2.0:
-    resolution: {integrity: sha512-pK5cIOVEPXvHwPVgvypxC5LU4RNtYGzaxHQCAiE4oiOqVNCN2dXc9R3BZWsFZU8y6ERCapHiZr07g9LawP+zpQ==}
+  leemage-sdk@0.6.0:
+    resolution: {integrity: sha512-qEN3IGAjDO0P/w/J31A2aXTyeX8dYE1rDN7ukm6YWRs+Gj8qNIbl47zqlyJXHe7vd1w/Rs3KF7PVUAhbH+EIdw==}
     engines: {node: '>=18.0.0'}
 
   levn@0.4.1:
@@ -8327,7 +8327,7 @@ snapshots:
     dependencies:
       language-subtag-registry: 0.3.23
 
-  leemage-sdk@0.2.0: {}
+  leemage-sdk@0.6.0: {}
 
   levn@0.4.1:
     dependencies:

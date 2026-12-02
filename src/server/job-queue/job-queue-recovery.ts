@@ -2,12 +2,17 @@ import type { QueueHandler } from "./job-queue-handler";
 import { QUEUE_SCAN_LIMIT, type QueueJobKind } from "./contracts";
 import { failQueueAttemptTx, blockQueueGroupTx } from "./job-queue-settlement";
 import { queueDatabaseNow, withQueueTransaction, type QueueTransaction } from "./job-queue-transaction";
+import { MODAL_IMAGE_BATCH_JOB_PREFIX } from "./modal-image-batch-job";
 
 export async function recoverExpiredQueueAttempts(handlers: ReadonlyMap<QueueJobKind, QueueHandler>) {
   return withQueueTransaction(async tx => {
     const now = await queueDatabaseNow(tx);
     const expired = await tx.queueAttempt.findMany({
-      where: { finishedAt: null, leaseUntil: { lte: now } },
+      where: {
+        finishedAt: null, leaseUntil: { lte: now },
+        NOT: { job: { kind: "generate_image", status: "active", cancelRequestedAt: null,
+          snapshotRef: { startsWith: MODAL_IMAGE_BATCH_JOB_PREFIX } } },
+      },
       include: { job: true }, orderBy: { leaseUntil: "asc" }, take: QUEUE_SCAN_LIMIT,
     });
     for (const a of expired) {

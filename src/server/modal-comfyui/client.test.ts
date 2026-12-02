@@ -1,6 +1,7 @@
 // @vitest-environment node
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {createModalClient,modalConnection,readModalBytes} from "./client";
+import { createModalBatchClient } from "./batch-client";
 const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=","base64");
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
 const setup=()=>{vi.stubEnv("MODAL_COMFY_URL","https://example.modal.run");vi.stubEnv("MODAL_COMFY_API_KEY","private-token");};
@@ -73,5 +74,88 @@ describe("Modal authenticated transport",()=>{
   await expect(readModalBytes(new Response(png,{headers:{"content-length":"9999"}}),4)).rejects.toThrow("TOO_LARGE");
   vi.stubGlobal("fetch",vi.fn(async()=>new Response("private-token",{status:401})));
   await expect(createModalClient().json("/api/workflows")).rejects.toThrow("MODAL_HTTP_401");
+ });
+});
+
+describe("Modal batch transport", () => {
+ const workflowId = "z-image-turbo-t2i";
+ const submitPath = "/api/workflows/" + workflowId + "/batches";
+ const statusPath = "/api/batches/batch-1";
+ const requestId = "1e55fc87-c899-4bb6-ad87-dcde23a9bd92";
+ const image = {
+  asset_id: "image",
+  output_name: "image",
+  content_type: "image/png",
+  role: "result",
+  download_path: statusPath + "/items/" + requestId + "/assets/image",
+ };
+ const receipt = {
+  batch_id: "batch-1", status_path: statusPath, workflow_id: workflowId, workflow_version: "v1",
+  created_at: 100, status: "pending",
+  counts: { total: 1, pending: 1, completed: 0, failed: 0 },
+  items: [{ item_id: requestId, status: "pending" }],
+ };
+
+ it("sends the frozen body and accepts first submission and replay", async () => {
+  setup();
+  const fetch = vi.fn()
+   .mockResolvedValueOnce(Response.json(receipt, { status: 202 }))
+   .mockResolvedValueOnce(Response.json(receipt, { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  const client = createModalBatchClient({});
+  const body = JSON.stringify({ workflow_version: "v1", items: [{ item_id: requestId, inputs: { prompt: "udon" } }] });
+  for (let i = 0; i < 2; i++) {
+   expect(await client.submit(workflowId, submitPath, "same-key", body)).toEqual(receipt);
+  }
+  expect(fetch.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+   "https://example.modal.run" + submitPath,
+   expect.objectContaining({
+    method: "POST", body, redirect: "error",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": "same-key", Authorization: "Bearer private-token" },
+   }),
+  ]));
+ });
+
+ it("collects the completed result of a partial batch by ID", async () => {
+  setup();
+  const complete = {
+   ...receipt, status: "partial",
+   counts: { total: 2, pending: 0, completed: 1, failed: 1 },
+   items: [
+    { item_id: "another-id", status: "failed", error: { code: "generation_failed", retryable: false } },
+    { item_id: requestId, status: "completed", assets: [image] },
+   ],
+  };
+  const fetch = vi.fn()
+   .mockResolvedValueOnce(Response.json(complete))
+   .mockResolvedValueOnce(new Response(png, { headers: { "content-type": "image/png" } }))
+   .mockResolvedValueOnce(new Response("bad png", { headers: { "content-type": "image/png" } }));
+  vi.stubGlobal("fetch", fetch);
+  const client = createModalBatchClient({});
+  expect(await client.status(workflowId, receipt.batch_id, statusPath)).toEqual(complete);
+  expect(await client.download(receipt.batch_id, requestId, image, 1024)).toEqual({ buffer: png, contentType: "image/png", bytes: png.length });
+  await expect(client.download(receipt.batch_id, requestId, image, 1024)).rejects.toThrow("MODAL_OUTPUT_MEDIA");
+  await expect(client.download(receipt.batch_id, "different-item", image, 1024)).rejects.toThrow("MODAL_BATCH_PATH_INVALID");
+  expect(fetch.mock.calls[1]).toEqual([
+   "https://example.modal.run" + image.download_path,
+   expect.objectContaining({ headers: { Authorization: "Bearer private-token" } }),
+  ]);
+  expect(fetch).toHaveBeenCalledTimes(3);
+ });
+
+ it("rejects mismatched paths and preserves provider Retry-After", async () => {
+  setup();
+  const fetch = vi.fn()
+   .mockResolvedValueOnce(new Response("", { status: 429, headers: { "Retry-After": "60" } }))
+   .mockResolvedValueOnce(Response.json({ ...receipt, status_path: "/api/batches/different-id" }));
+  vi.stubGlobal("fetch", fetch);
+  const client = createModalBatchClient({});
+  await expect(client.status(workflowId, receipt.batch_id, "https://elsewhere.modal.run" + statusPath))
+   .rejects.toThrow("MODAL_BATCH_PATH_INVALID");
+  await expect(client.status(workflowId, receipt.batch_id, statusPath)).rejects.toMatchObject({
+   code: "MODAL_HTTP_429", retryable: true, retryAfterMs: 60_000,
+  });
+  await expect(client.status(workflowId, receipt.batch_id, statusPath)).rejects.toThrow("MODAL_BATCH_RESPONSE_MISMATCH");
+  expect(fetch).toHaveBeenCalledTimes(2);
  });
 });

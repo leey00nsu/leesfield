@@ -188,7 +188,7 @@ export function getOpenApiDocument(translations?: OpenApiTranslations) {
   for (const entry of [
     {
       path: externalImageBatchPaths.submit,
-      description: translations?.paths?.imageBatchSubmit ?? "Submit ordered items for one image, video or audio model. Set type and model on the batch, and use the selected model schema for each item's dynamicParams. Send file inputs as URLs or data URLs. The image format with shared seed and dimensions remains supported. The default limit is 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS).",
+      description: translations?.paths?.imageBatchSubmit ?? "Submit ordered items for one image, video or audio model. Set type and model on the batch, and use the selected model schema for each item's dynamicParams. Send file inputs as URLs or data URLs. The image format with shared seed and dimensions remains supported. The default limit is 500 items (EXTERNAL_IMAGE_BATCH_MAX_ITEMS). Batch-capable Modal image models use one provider submission and apply the lower of the server and catalog limits.",
       body: externalBatchSubmitSchema, receipt: externalImageBatchReceiptSchema,
       accepted: "Batch saved",
     },

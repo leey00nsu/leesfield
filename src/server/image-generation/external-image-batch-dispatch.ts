@@ -16,6 +16,7 @@ import {
 } from "@/server/shared/input-media-uploader";
 import { createVideoGenerationRecord } from "@/server/video-generation/video-generation-repository";
 import { insertImageGenerationRecordTx, prepareImageGenerationRecord } from "./image-generation-repository";
+import { dispatchModalImageBatchTx } from "./external-image-batch-native-dispatch";
 
 const INPUT_PREPARATION_LEASE_MS = 120_000;
 let preparingInput = false;
@@ -33,7 +34,12 @@ async function dispatchNextBatchItem() {
       },
     });
     if (!batch) return false;
-    const item = batch.items[0]!;
+    const nativeItems = batch.modalConfig ? await tx.externalImageBatchItem.findMany({
+      where: { batchId: batch.id, attempts: { some: { state: "waiting" } } },
+      orderBy: { position: "asc" },
+      include: { attempts: { where: { state: "waiting" }, orderBy: { ordinal: "asc" }, take: 1 } },
+    }) : undefined;
+    const item = nativeItems?.find(candidate => candidate.pendingInputFiles) ?? batch.items[0]!;
     const attempt = item.attempts[0]!;
     const fail = async (errorCode: string) => {
       await tx.externalImageBatchAttempt.update({ where: { id: attempt.id }, data: { state: "failed", errorCode } });
@@ -67,6 +73,7 @@ async function dispatchNextBatchItem() {
         files: item.pendingInputFiles as unknown as InputMediaUpload[],
       };
     }
+    if (nativeItems) return dispatchModalImageBatchTx(tx, batch, nativeItems, now);
     const refs = inputAssetRefsFromSnapshot(batch.mediaType, item.payload);
     if (refs.length) {
       const assetIds = [...new Set(refs.map(ref => ref.assetId))];
@@ -111,7 +118,7 @@ async function dispatchNextBatchItem() {
     await tx.externalImageBatchAttempt.update({ where: { id: attempt.id }, data: { state: "submitted" } });
     await tx.externalImageBatch.update({ where: { id: batch.id }, data: { nextDispatchAt: now } });
     return true;
-  });
+  }, { timeout: 20_000 });
 }
 
 type InputPreparation = Exclude<Awaited<ReturnType<typeof dispatchNextBatchItem>>, boolean>;

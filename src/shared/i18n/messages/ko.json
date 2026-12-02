@@ -1385,7 +1385,7 @@
       "paths": {
         "generation": "이미지·영상·오디오 생성 작업을 시작합니다.",
         "status": "생성 작업의 진행 상태와 결과를 조회합니다.",
-        "imageBatchSubmit": "이미지·영상·오디오 모델 중 하나를 골라 여러 항목을 순서대로 접수합니다. 배치에 type과 model을 지정하고 각 항목의 dynamicParams는 선택한 모델 스키마를 따릅니다. 파일 입력은 URL이나 data URL로 보냅니다. 시드·해상도를 공유하는 이미지 배치 형식도 지원합니다. 기본 한도는 500개이며 EXTERNAL_IMAGE_BATCH_MAX_ITEMS로 조절합니다.",
+        "imageBatchSubmit": "이미지·영상·오디오 모델 중 하나를 골라 여러 항목을 순서대로 접수합니다. 배치에 type과 model을 지정하고 각 항목의 dynamicParams는 선택한 모델 스키마를 따릅니다. 파일 입력은 URL이나 data URL로 보냅니다. 시드·해상도를 공유하는 이미지 배치 형식도 지원합니다. 기본 한도는 500개이며 EXTERNAL_IMAGE_BATCH_MAX_ITEMS로 조절합니다. 배치를 지원하는 Modal 이미지 모델은 한 번에 제출하며 서버와 카탈로그 한도 중 작은 값을 적용합니다.",
         "imageBatchStatus": "배치를 접수한 API 키로 comboKey별 상태를 조회합니다. 완료 항목에는 모델 매체에 따라 images, videos, audios 중 해당 필드에 저장된 URL을 반환합니다.",
         "imageBatchRetry": "같은 배치에서 실패가 확정된 항목을 선택해 다시 실행합니다. comboKey별로 접수 여부와 거절 사유를 반환합니다.",
         "models": "사용 가능한 이미지·영상·오디오 모델을 조회합니다.",

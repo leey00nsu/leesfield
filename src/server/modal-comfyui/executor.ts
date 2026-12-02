@@ -5,7 +5,7 @@ import { z } from "zod";
 import { modalConfigSchema, modalManagedConfigSchema, modalManagedInputContract, modalExecutionLimits, type ModalManagedConfig } from "@/shared/model-catalog/modal-comfyui-contract";
 import { TOOL_TEXT_MAX_BYTES } from "@/shared/editing-tools/tool-contract";
 import { gradioInputValues } from "@/shared/model-catalog/gradio-contract";
-import { gradioSchemaValidator } from "@/shared/model-catalog/gradio-json-schema";
+import { prepareModalWorkflowInputs } from "./workflow-inputs";
 import { GENERATION_OUTPUT_LIMITS, GENERATION_OUTPUT_MAX_TOTAL_BYTES } from "@/server/http/bounded-io";
 import { createModalClient, ModalApiError, type ModalClient } from "./client";
 import type { ModalJobRepository, ModalSubmission } from "./job-repository";
@@ -87,31 +87,11 @@ export async function executeModalJob(
  try {
   if(!jobId) {
    if(!submission) {
-    const mapped={...values};
-    const fileCount=contract.inputs.filter(f=>["file","files"].includes(f.kind)).reduce((n,f)=>n+(Array.isArray(mapped[f.name])?(mapped[f.name] as unknown[]).filter(v=>v!==null).length:mapped[f.name]==null?0:1),0);
-    if(fileCount>limits.max_input_files)throw new ModalApiError("MODAL_INPUT_COUNT_LIMIT");
-    for(const field of contract.inputs) if(["file","files"].includes(field.kind) && mapped[field.name]!==undefined && mapped[field.name]!==null) {
-     remaining();
-     const sources=field.kind==="files"?mapped[field.name] as (string|null)[]:[mapped[field.name] as string];
-     const declaredDefaults=Array.isArray(field.default)?field.default:[field.default];
-     const uploaded=[];
+    const inputs=await prepareModalWorkflowInputs(config,contract,values,(source,media,field,index)=>{
      phase="input.upload";
-     for(const source of sources){
-      if(source===null){uploaded.push(null);continue;}
-      // A server-declared file default already names an input on its Volume.
-      // Arbitrary caller-supplied filenames are still not accepted as uploads.
-      if(declaredDefaults.includes(source)&&/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,159}$/.test(source))uploaded.push(source);
-     else uploaded.push(await retry(()=>client.upload(source,field.media??"image",`leesfield-${requestId}-${field.name}-${uploaded.length}`)));
-     }
-     mapped[field.name]=field.kind==="files"?uploaded:uploaded[0];
-    }
-    submission={inputs:{},advanced:{},execution:{config,values,origin:client.origin}};
-    for(const [name,value] of Object.entries(mapped)) {
-     if(name.startsWith("advanced__")) submission.advanced[name.slice(10)]=value;
-     else submission.inputs[name]=value;
-    }
-    if (!gradioSchemaValidator(config.workflow.input_schema)(submission.inputs) || !gradioSchemaValidator(config.workflow.advanced_schema)(submission.advanced))
-      throw new ModalApiError("MODAL_WIRE_INPUT_INVALID");
+     return retry(()=>client.upload(source,media,`leesfield-${requestId}-${field}-${index}`));
+    });
+    submission={...inputs,execution:{config,values,origin:client.origin}};
     await repository.save(requestId,record.lease,{submission});
    }
    phase="job.submit";

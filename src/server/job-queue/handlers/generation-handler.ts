@@ -17,6 +17,8 @@ import { QueueContractError, type QueueFailure } from "../contracts";
 import { requireQueueLeaseTx } from "../job-queue-lease";
 import { withQueueTransaction } from "../job-queue-transaction";
 import { collectionDirective, collectGeneration } from "./generation-collection";
+import { executeModalImageBatch, failModalImageBatchTx, ModalImageBatchFailure } from "@/server/image-generation/external-image-batch-native-execution";
+import { modalImageBatchDispatchId } from "../modal-image-batch-job";
 
 type Media = "image" | "video" | "audio";
 type Result = Awaited<ReturnType<typeof resolveImageGenerationResult>> |
@@ -134,6 +136,7 @@ function generationHandler(media: Media): QueueHandler {
   return {
     kind: media === "image" ? "generate_image" : media === "video" ? "generate_video" : "generate_audio",
     async prepareTx(tx, job, lease) {
+      if (modalImageBatchDispatchId(job)) return;
       const updated = await generationModel(tx, media).updateMany({
         where: { id: job.executionId, status: "pending", cancelRequestedAt: null },
         data: {
@@ -143,8 +146,12 @@ function generationHandler(media: Media): QueueHandler {
       });
       if (updated.count !== 1) throw new QueueContractError("QUEUE_SOURCE_NOT_PENDING");
     },
-    execute(job, context) { return executeGeneration(media, job, context); },
+    execute(job, context) {
+      const batchId = modalImageBatchDispatchId(job);
+      return batchId ? executeModalImageBatch(batchId, context) : executeGeneration(media, job, context);
+    },
     async settleTx(tx, job, lease, value) {
+      if (modalImageBatchDispatchId(job)) return "succeeded";
       const { result } = value as ExecutionResult;
       const record = await generationModel(tx, media).findUniqueOrThrow({ where: { id: job.executionId } });
       if (record.cancelRequestedAt) throw new QueueContractError("QUEUE_CANCEL_REQUESTED");
@@ -165,6 +172,8 @@ function generationHandler(media: Media): QueueHandler {
       return "succeeded";
     },
     async failTx(tx, job, failure) {
+      const batchId = modalImageBatchDispatchId(job);
+      if (batchId) return failModalImageBatchTx(tx, batchId, failure);
       const record = await generationModel(tx, media).findUnique({ where: { id: job.executionId } });
       if (!record) return;
       await generationModel(tx, media).updateMany({
@@ -175,6 +184,7 @@ function generationHandler(media: Media): QueueHandler {
       await releaseStorageCleanupsForRequest(tx, record.requestId);
     },
     classifyFailure(error) {
+      if (error instanceof ModalImageBatchFailure) return error.failure;
       if (error instanceof QueueGenerationFailure) return error.failure;
       // Collection never starts paid work. Its durable directive continues to
       // require GET-only collection on any later operator redrive.

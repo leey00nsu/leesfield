@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { RateLimitError } from "leemage-sdk";
 import { POST as submit } from "@/app/api/external/generations/batches/route";
 import { GET as read } from "@/app/api/external/generations/batches/[batchId]/route";
 import { POST as retry } from "@/app/api/external/generations/batches/[batchId]/retry/route";
@@ -11,6 +12,7 @@ import { DEFAULT_ADMISSION_LIMITS, setSubmissionLedgerForTests } from "@/server/
 import { generationQueueHandlers } from "@/server/job-queue/handlers/generation-handler";
 import { getConsoleCapabilities } from "@/server/job-queue/job-queue-console-capabilities";
 import { createQueueRunner } from "@/server/job-queue/job-queue-runner";
+import { claimQueueJob } from "@/server/job-queue/job-queue-scheduler";
 import { assertQueueRedriveNotExternalBatch } from "@/server/job-queue/job-queue-redrive-source";
 import { settleQueueFailure, settleQueueSuccess } from "@/server/job-queue/job-queue-settlement";
 import { withQueueTransaction } from "@/server/job-queue/job-queue-transaction";
@@ -21,10 +23,11 @@ import type { ExternalImageBatchStatus } from "@/shared/api/external-image-batch
 import { claimFixtureQueueJob, removeFixtureQueueJobs, useSharedQueueFixture } from "@/test-utils/job-queue-postgres";
 import { postgresIntegrationEnabled } from "@/test-utils/postgres-integration";
 import { dispatchExternalImageBatches } from "./external-image-batch-dispatch";
+import { dispatchModalImageBatchCollections } from "./external-image-batch-native-collection";
 import { prepareExternalImageBatch } from "./external-image-batch-input";
 import { insertImageGenerationRecordTx, prepareImageGenerationRecord } from "./image-generation-repository";
 
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), storage: vi.fn(), collect: vi.fn() }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), storage: vi.fn(), bulkStorage: vi.fn(), collect: vi.fn() }));
 vi.mock("@/server/rate-limit/enforce", () => ({ enforceRateLimit: async () => null }));
 vi.mock("@/server/modal-comfyui/executor", () => ({ executeModalWorkflow: mocks.execute }));
 vi.mock("@/server/modal-comfyui/collect-completed-job", () => ({ collectCompletedModalJob: mocks.collect }));
@@ -33,6 +36,7 @@ vi.mock("@/server/image-generation/storage/storage-selector", () => ({
 }));
 vi.mock("@/server/image-generation/storage/adapters/leemage-storage-adapter", () => ({
   leemageStorageAdapter: { uploadImages: mocks.storage },
+  uploadModalBatchImages: mocks.bulkStorage,
 }));
 
 const baseUrl = "http://localhost/api/external/generations/batches";
@@ -48,6 +52,7 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
   const otherOwnerKey = "lf_live_" + randomUUID();
   let projectId: string;
   let publicModelId: string;
+  let nativeModelId: string;
   let videoModelId: string;
   let audioModelId: string;
   let runner: ReturnType<typeof createQueueRunner> | undefined;
@@ -82,6 +87,17 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
       parameters: draft.parameters as Prisma.InputJsonValue,
     } });
     publicModelId = model.id;
+    if (draft.provider !== "modal_comfyui") throw new Error("Missing Modal fixture");
+    const native = buildModalModelDraft({
+      ...draft.providerConfig.workflow, version: "test-v1",
+      batch: { path: "/api/workflows/z-image-turbo-t2i/batches", max_items: 25 },
+      advanced_schema: { type: "object", properties: { steps: { type: "integer", default: 8 } }, additionalProperties: false },
+    });
+    nativeModelId = (await prisma.modelCatalog.create({ data: {
+      ...native, key: modelKey + "-native", isActive: true,
+      providerConfig: native.providerConfig as Prisma.InputJsonValue,
+      parameters: native.parameters as Prisma.InputJsonValue,
+    } })).id;
     const video = buildModalModelDraft({
       id: "fixture-image-to-video", name: "Fixture Image to Video", category: "video", output_media: ["video"],
       input_schema: { type: "object", properties: {
@@ -116,17 +132,24 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
         mimeType: "image/png", bytes: png.length, width: 1, height: 1,
       }],
     }));
+    mocks.bulkStorage.mockReset().mockImplementation(async (items: Array<{ requestId: string }>) => {
+      const results = await Promise.allSettled(items.map(async ({ requestId }) =>
+        (await mocks.storage(undefined, requestId)).artifacts[0],
+      ));
+      return new Map(items.map(({ requestId }, index) => [requestId, results[index]]));
+    });
   });
 
   afterEach(async () => {
     settleFirst?.();
     settleFirst = undefined;
-    vi.unstubAllEnvs();
     if (runner) {
       await runner.stop();
       await runner.drain();
       runner = undefined;
     }
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     const images = await prisma.imageGeneration.findMany({ where: { ownerEmail }, select: { id: true, requestId: true } });
     const videos = await prisma.videoGeneration.findMany({ where: { ownerEmail }, select: { id: true } });
     const audios = await prisma.audioGeneration.findMany({ where: { ownerEmail }, select: { id: true } });
@@ -137,6 +160,10 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
     await prisma.audioGeneration.deleteMany({ where: { ownerEmail } });
     await prisma.generationInputAsset.deleteMany({ where: { ownerEmail } });
     await prisma.mediaAsset.deleteMany({ where: { ownerEmail } });
+    const dispatches = await prisma.modalImageBatchDispatch.findMany({ where: { batch: { ownerEmail } }, select: { id: true } });
+    await prisma.externalImageBatchAttempt.deleteMany({ where: { modalDispatchId: { in: dispatches.map(row => row.id) } } });
+    await prisma.modalImageBatchDispatch.deleteMany({ where: { id: { in: dispatches.map(row => row.id) } } });
+    await prisma.imageGenerationBatch.deleteMany({ where: { id: { in: dispatches.map(row => row.id) } } });
     await prisma.externalImageBatch.deleteMany({ where: { ownerEmail } });
     await prisma.generationSubmission.deleteMany({ where: { ownerEmail } });
   });
@@ -416,4 +443,178 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
     expect(mocks.collect).toHaveBeenCalledWith(original?.requestId, modalOutput.jobId);
     expect(await prisma.assetProjectMembership.count({ where: { projectId } })).toBe(1);
   });
+
+  const submitPath = "/api/workflows/z-image-turbo-t2i/batches";
+  type WireBody = { workflow_version: string; items: { item_id: string; inputs: Record<string, unknown>; advanced: unknown }[] };
+
+  function remoteBatch(batchId: string, items: WireBody["items"], failed: string[] = [], pending = false) {
+    const path = "/api/batches/" + batchId;
+    return {
+      batch_id: batchId, workflow_id: "z-image-turbo-t2i", workflow_version: "test-v1",
+      created_at: Date.now(), status_path: path,
+      status: pending ? "pending" : failed.length === items.length ? "failed" : failed.length ? "partial" : "completed",
+      counts: { total: items.length, pending: pending ? items.length : 0,
+        completed: pending ? 0 : items.length - failed.length, failed: pending ? 0 : failed.length },
+      items: (pending ? items : [...items].reverse()).map(({ item_id }) => {
+        if (pending) return { item_id, status: "pending" };
+        if (failed.includes(item_id)) return { item_id, status: "failed", error: { code: "batch_execution_timeout", retryable: true } };
+        return { item_id, status: "completed", assets: [{
+          asset_id: "image", output_name: "image", role: "result", content_type: "image/png",
+          download_path: path + "/items/" + item_id + "/assets/image",
+        }] };
+      }),
+    };
+  }
+
+  async function nativeReceipt(count: number) {
+    const response = await submit(post(baseUrl, { ...input(count), model: nativeModelId }, randomUUID()));
+    expect(response.status).toBe(202);
+    return (await response.json()).batchId as string;
+  }
+
+  function startNativeRunner() {
+    runner = createQueueRunner(generationQueueHandlers, { maintenance: async () => {
+      await dispatchExternalImageBatches();
+      await dispatchModalImageBatchCollections();
+    } });
+    runner.start();
+  }
+
+  it("uses one generation submission and one reservation pair for 20 native images with per-UUID project assets", async () => {
+    vi.stubEnv("MODAL_COMFY_URL", "https://fixture.modal.run");
+    vi.stubEnv("MODAL_COMFY_API_KEY", "native-twenty");
+    const aboveLimit = await submit(post(baseUrl, { ...input(26), model: nativeModelId }, randomUUID()));
+    expect(aboveLimit.status).toBe(400);
+    const batchId = await nativeReceipt(20);
+    const remoteId = "fixture-" + randomUUID();
+    let items: WireBody["items"] = [];
+    let throttleUntil = 0;
+    let storageRetryAt = 0;
+    mocks.bulkStorage.mockImplementationOnce(async (group: Array<{ requestId: string }>) => {
+      storageRetryAt = Date.now() + 1_000;
+      const first = group[0]!;
+      const successful = await Promise.all(group.slice(1).map(async ({ requestId }) => [
+        requestId, { status: "fulfilled", value: (await mocks.storage(undefined, requestId)).artifacts[0] },
+      ] as const));
+      return new Map<string, PromiseSettledResult<unknown>>([
+        ...successful,
+        [first.requestId, { status: "rejected", reason: new RateLimitError("fixture", 429, undefined, 1) }],
+      ]);
+    });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const { pathname } = new URL(url);
+      if (pathname === submitPath) {
+        expect(init?.method).toBe("POST");
+        expect(init?.headers).toMatchObject({ Authorization: "Bearer native-twenty" });
+        const serialized = String(init?.body);
+        const body = JSON.parse(serialized) as WireBody;
+        items = body.items;
+        const dispatch = await prisma.modalImageBatchDispatch.findFirstOrThrow({ where: { batchId } });
+        expect(dispatch.body).toBe(serialized);
+        expect(init?.headers).toMatchObject({ "Idempotency-Key": dispatch.idempotencyKey });
+        expect(body.workflow_version).toBe("test-v1");
+        expect(items).toHaveLength(20);
+        expect(items[0]).toMatchObject({
+          inputs: { prompt: "Food 0", width: 256, height: 256, seed: 73, randomize_seed: false }, advanced: { steps: 8 },
+        });
+        expect(await prisma.queueReservation.count({
+          where: { attempt: { job: { snapshotRef: "modal-image-batch:" + dispatch.id } }, releasedAt: null },
+        })).toBe(2);
+        return Response.json(remoteBatch(remoteId, items, [], true), { status: 202 });
+      }
+      if (pathname === "/api/batches/" + remoteId) {
+        if (!throttleUntil) {
+          throttleUntil = Date.now() + 1_000;
+          return new Response(null, { status: 429, headers: { "Retry-After": "1" } });
+        }
+        expect(Date.now()).toBeGreaterThanOrEqual(throttleUntil);
+        return Response.json(remoteBatch(remoteId, items));
+      }
+      if (pathname.startsWith("/api/batches/" + remoteId + "/items/")) {
+        if (storageRetryAt) expect(Date.now()).toBeGreaterThanOrEqual(storageRetryAt);
+        return new Response(png, { headers: { "Content-Type": "image/png" } });
+      }
+      throw new Error("Unexpected provider request " + pathname);
+    });
+    vi.stubGlobal("fetch", fetch);
+    await Promise.all([dispatchExternalImageBatches(), dispatchExternalImageBatches()]);
+    expect((await status(batchId)).summary.queued).toBe(20);
+    startNativeRunner();
+    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 25_000 }).toBe(20);
+    const result = await status(batchId);
+    expect(result.items.map(item => item.requestId)).toEqual(items.map(item => item.item_id));
+    expect(result.items.map(item => item.images?.[0]?.url)).toEqual(items.map(item => "https://example.com/" + item.item_id + ".png"));
+    expect(await prisma.assetProjectMembership.count({ where: { projectId } })).toBe(20);
+    expect(fetch.mock.calls.filter(([, request]) => request?.method === "POST")).toHaveLength(1);
+    expect(mocks.bulkStorage).toHaveBeenCalledTimes(2);
+    expect(new Set(mocks.bulkStorage.mock.calls[0]?.[0].map((item: { requestId: string }) => item.requestId)))
+      .toEqual(new Set(items.map(item => item.item_id)));
+    expect(mocks.bulkStorage.mock.calls[1]?.[0]).toHaveLength(1);
+    expect(mocks.bulkStorage.mock.calls[1]?.[0][0].requestId).toBe(mocks.bulkStorage.mock.calls[0]?.[0][0].requestId);
+    expect(mocks.execute).not.toHaveBeenCalled();
+    const dispatch = await prisma.modalImageBatchDispatch.findFirstOrThrow({ where: { batchId } });
+    expect(dispatch).toMatchObject({ remoteId, statusPath: "/api/batches/" + remoteId });
+    expect(await prisma.externalImageBatchAttempt.count({
+      where: { modalDispatchId: dispatch.id, modalCollectFailures: 0, modalCollectedAt: { not: null } },
+    })).toBe(20);
+    expect(await prisma.queueReservation.count({
+      where: { attempt: { job: { snapshotRef: "modal-image-batch:" + dispatch.id } }, releasedAt: null },
+    })).toBe(0);
+  }, 30_000);
+
+  it("reclaims a lost receipt, then retries only the failed generation and reuses an existing PNG on storage failure", async () => {
+    vi.stubEnv("MODAL_COMFY_URL", "https://fixture.modal.run");
+    vi.stubEnv("MODAL_COMFY_API_KEY", "native-restart");
+    const batchId = await nativeReceipt(2);
+    await dispatchExternalImageBatches();
+    const handler = generationQueueHandlers.find(candidate => candidate.kind === "generate_image")!;
+    const interrupted = await claimQueueJob(randomUUID(), handler.prepareTx);
+    expect(interrupted).not.toBeNull();
+    const controller = new AbortController();
+    const posted: { key: string; body: string; parsed: WireBody }[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const { pathname } = new URL(url);
+      if (pathname === submitPath) {
+        const key = (init?.headers as Record<string, string>)["Idempotency-Key"]!;
+        const body = String(init?.body);
+        const parsed = JSON.parse(body) as WireBody;
+        posted.push({ key, body, parsed });
+        if (posted.length === 1) {
+          controller.abort();
+          throw new Error("response lost after provider acceptance");
+        }
+        if (posted.length === 2) return Response.json(
+          remoteBatch("first-batch", parsed.items, [parsed.items[1]!.item_id]), { status: 200 },
+        );
+        return Response.json(remoteBatch("retry-batch", parsed.items), { status: 202 });
+      }
+      if (pathname.includes("/assets/image")) return new Response(png, { headers: { "Content-Type": "image/png" } });
+      throw new Error("Unexpected provider request " + pathname);
+    });
+    vi.stubGlobal("fetch", fetch);
+    await expect(handler.execute(interrupted!.job, {
+      lease: interrupted!.lease, signal: controller.signal, assertOwned: async () => {}, recordRemoteEvidence: async () => {},
+    })).rejects.toThrow();
+    const persisted = await prisma.modalImageBatchDispatch.findFirstOrThrow({ where: { batchId } });
+    expect(persisted).toMatchObject({ body: posted[0]!.body, idempotencyKey: posted[0]!.key, remoteId: null });
+    await prisma.queueAttempt.update({
+      where: { id: interrupted!.attemptId },
+      data: { startedAt: new Date(Date.now() - 61_000), leaseUntil: new Date(Date.now() - 1_000) },
+    });
+    mocks.storage.mockRejectedValueOnce(new Error("fixture storage failure"));
+    startNativeRunner();
+    await expect.poll(async () => (await status(batchId)).summary.failed, { timeout: 10_000 }).toBe(1);
+    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 13_000 }).toBe(1);
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual(posted[0]);
+    expect(await prisma.queueAttempt.count({ where: { jobId: interrupted!.job.id } })).toBe(1);
+    expect(fetch.mock.calls.filter(([url]) => url.includes("/assets/image"))).toHaveLength(2);
+    const old = (await status(batchId)).items[1]!.requestId;
+    expect((await retryItems(batchId, ["combo-1"], randomUUID())).status).toBe(202);
+    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 12_000 }).toBe(2);
+    expect(posted[2]!.key).not.toBe(posted[0]!.key);
+    expect(posted[2]!.parsed.items).toEqual([{ ...posted[0]!.parsed.items[1], item_id: (await status(batchId)).items[1]!.requestId }]);
+    expect(posted[2]!.parsed.items[0]!.item_id).not.toBe(old);
+    expect(await prisma.assetProjectMembership.count({ where: { projectId } })).toBe(2);
+  }, 35_000);
 });

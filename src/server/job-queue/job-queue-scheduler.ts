@@ -6,6 +6,7 @@ import {
 import {
   queueDatabaseNow, withQueueTransaction, type QueueTransaction,
 } from "./job-queue-transaction";
+import { MODAL_IMAGE_BATCH_JOB_PREFIX } from "./modal-image-batch-job";
 
 export type ClaimedQueueJob = {
   job: QueueJob;
@@ -49,6 +50,26 @@ export async function claimQueueJob(
     const runtime = await tx.queueRuntime.findUnique({ where: { id: 1 } });
     if (runtime?.mode !== "shared") return null;
     const now = await queueDatabaseNow(tx);
+    const interruptedBatch = await tx.queueAttempt.findFirst({
+      where: {
+        finishedAt: null, leaseUntil: { lte: now },
+        job: { kind: "generate_image", status: "active", cancelRequestedAt: null,
+          snapshotRef: { startsWith: MODAL_IMAGE_BATCH_JOB_PREFIX } },
+      },
+      orderBy: { leaseUntil: "asc" }, include: { job: true },
+    });
+    if (interruptedBatch && interruptedBatch.job.currentAttemptId === interruptedBatch.id) {
+      const lease = {
+        jobId: interruptedBatch.jobId, attemptId: interruptedBatch.id, token: randomUUID(),
+        version: interruptedBatch.job.version + 1, runtimeEpoch: runtime.epoch,
+      };
+      await tx.queueAttempt.update({ where: { id: interruptedBatch.id }, data: {
+        workerInstanceId, leaseToken: lease.token, leaseVersion: lease.version, runtimeEpoch: runtime.epoch,
+        heartbeatAt: now, leaseUntil: new Date(now.getTime() + QUEUE_LEASE_MS),
+      } });
+      const job = await tx.queueJob.update({ where: { id: interruptedBatch.jobId }, data: { version: lease.version } });
+      return { job, lease, attemptId: interruptedBatch.id };
+    }
     for (let offset = 0; offset < queueJobKinds.length; offset++) {
       const index = (runtime.nextKindCursor + offset) % queueJobKinds.length;
       const kind = queueJobKinds[index]!;
