@@ -2,6 +2,7 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {createModalClient,modalConnection,readModalBytes} from "./client";
 import { createModalBatchClient } from "./batch-client";
+import { imageFormatFixtures } from "@/test-utils/image-format-fixtures";
 const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=","base64");
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
 const setup=()=>{vi.stubEnv("MODAL_COMFY_URL","https://example.modal.run");vi.stubEnv("MODAL_COMFY_API_KEY","private-token");};
@@ -158,4 +159,47 @@ describe("Modal batch transport", () => {
   await expect(client.status(workflowId, receipt.batch_id, statusPath)).rejects.toThrow("MODAL_BATCH_RESPONSE_MISMATCH");
   expect(fetch).toHaveBeenCalledTimes(2);
  });
+
+ it.each(imageFormatFixtures)("collects $mime without changing its bytes", async ({ mime, base64 }) => {
+  setup();
+  const bytes = Buffer.from(base64, "base64");
+  const asset = { ...image, content_type: mime === "image/jpeg" ? "image/jpg" : mime };
+  vi.stubGlobal("fetch", vi.fn()
+   .mockResolvedValueOnce(Response.json(completedBatch([asset])))
+   .mockResolvedValueOnce(new Response(new Uint8Array(bytes), { headers: { "content-type": mime + "; x-source=modal" } })));
+  const client = createModalBatchClient({});
+  const status = await client.status(workflowId, receipt.batch_id, statusPath);
+  expect(status.items[0]!.assets![0]!.content_type).toBe(mime);
+  expect(await client.download(receipt.batch_id, requestId, status.items[0]!.assets![0]!, 1024))
+   .toEqual({ buffer: bytes, contentType: mime, bytes: bytes.length });
+ });
+
+ it.each([
+  ["unsupported", [{ ...image, content_type: "image/svg+xml" }]],
+  ["duplicate", [image, image]],
+  ["missing", []],
+  ["wrong path", [{ ...image, download_path: statusPath + "/items/other/assets/image" }]],
+ ])("rejects a completed item with %s assets", async (_case, assets) => {
+  setup();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(completedBatch(assets))));
+  await expect(createModalBatchClient({}).status(workflowId, receipt.batch_id, statusPath)).rejects.toThrow("MODAL_BATCH_IMAGE_INVALID");
+ });
+
+ it.each([
+  { claimed: "image/webp", header: "image/png", bytes: png },
+  { claimed: "image/png", header: "image/webp", bytes: png },
+  { claimed: "image/webp", header: "image/webp", bytes: png },
+ ])("rejects a declaration, header or signature mismatch", async ({ claimed, header, bytes }) => {
+  setup();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new Uint8Array(bytes), { headers: { "content-type": header } })));
+  await expect(createModalBatchClient({}).download(receipt.batch_id, requestId, { ...image, content_type: claimed }, 1024))
+   .rejects.toThrow("MODAL_OUTPUT_MEDIA");
+ });
+
+ function completedBatch(assets: Array<typeof image>) {
+  return {
+   ...receipt, status: "completed", counts: { total: 1, pending: 0, completed: 1, failed: 0 },
+   items: [{ item_id: requestId, status: "completed", assets }],
+  };
+ }
 });

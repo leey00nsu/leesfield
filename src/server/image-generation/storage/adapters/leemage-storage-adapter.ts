@@ -185,7 +185,7 @@ export async function uploadModalBatchImages(images: Array<{
   const { projectId } = getLeemageConfig();
   const uploads = images.map(({ requestId, output, width, height, protect }) => ({
     itemId: requestId,
-    fileName: leemageFileName(requestId + "-1.png"),
+    fileName: leemageFileName(requestId + "-1." + resolveExtension(output.contentType)),
     ...output,
     ...(mediaInspectionInternals.imageDimensions(output.buffer, output.contentType) ?? { width, height }),
     ...imageUploadOptions(output.contentType),

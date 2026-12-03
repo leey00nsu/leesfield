@@ -9,7 +9,7 @@ import { readFetchResponsePrefix } from "@/server/http/bounded-io";
 
 const INSPECTION_BYTES = 1024 * 1024;
 
-function normalizeMimeType(mimeType: string) {
+export function normalizeMimeType(mimeType: string) {
   const normalized = mimeType.toLowerCase().split(";", 1)[0]?.trim() ?? "";
   if (normalized === "image/jpg") return "image/jpeg";
   if (normalized === "audio/x-wav") return "audio/wav";

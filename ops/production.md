@@ -211,7 +211,7 @@ QueueJob 등록은 업무 접수와 같은 transaction이다. paused 또는 DB �
 
 `EXTERNAL_IMAGE_BATCH_MAX_ITEMS`는 새 배치당 최대 항목 수이며 기본값은 500이다. 양의 정수를 지정한다. JSON 본문 상한은 1 MiB다. 미배차 항목이 있는 배치는 소유자당 4개, 전체 64개를 허용하며 이 한도에 도달하면 429 `IMAGE_BATCH_BACKLOG_FULL`을 반환한다. 실행 큐가 포화되면 수락한 배치는 DB에서 대기한다. 공유 큐가 활성화돼 있고 기존 소유자·모델·전역 한도에 여유가 있을 때 배차한다.
 
-Modal 이미지 모델의 외부 배치는 모델에 저장된 `batch.path`·`batch.max_items`로 배차한다. Modal 측에도 같은 기본 환경변수와 상한이 있으며, 신규 접수에는 두 한도 중 작은 값을 사용한다. 기존 모델에 배치를 활성화하려면 Modal 관리자 가져오기에서 현재 워크플로 계약을 읽고 기존 모델을 갱신한다. 새 카탈로그로 바꾼 뒤 요청의 멱등 재생과 이미 배차한 요청은 같은 실행에 연결된다.
+Modal 이미지 모델의 외부 배치는 모델에 저장된 `batch.path`·`batch.max_items`로 배차한다. Modal 측에도 같은 기본 환경변수와 상한이 있으며, 신규 접수에는 두 한도 중 작은 값을 사용한다. 기존 모델에 배치를 활성화하려면 Modal 관리자 가져오기에서 현재 워크플로 계약을 읽고 기존 모델을 갱신한다. 워크플로 결과가 PNG에서 WebP 등으로 바뀔 때는 호환 수집기와 스키마를 먼저 배포한 후 기존 모델의 워크플로 버전과 결과 MIME을 갱신한다. 저장된 원격 ID의 결과는 원래 이미지 형식으로 수집하며, 응답 유실 뒤 제출을 재생할 때는 기존 본문과 멱등 키를 사용한다.
 
 응답이 유실되면 최초 접수 또는 재시도에 보낸 API 키와 `Idempotency-Key`, 본문을 그대로 사용해 응답을 다시 받는다. `GET /api/external/generations/batches/{batchId}`에서 comboKey별 상태, requestId, 매체별 결과 URL(`images`, `videos`, `audios`) 또는 안전한 실패 코드를 확인한다. 운영자는 requestId로 공통 큐와 DLQ를 찾을 수 있다. `reconciliation_required`는 관리자 reconcile로 원격 종료를 먼저 확인한다. 외부 배치 항목의 확정 실패는 배치 retry 경로에서 새 시도로 등록하며 원격 완료가 확인된 이미지 저장 실패는 기존 Modal 결과를 회수한다.
 

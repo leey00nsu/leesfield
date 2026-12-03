@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { modalWorkflowIdSchema } from "@/shared/model-catalog/modal-comfyui-contract";
+import { isAllowedMediaMimeType } from "@/shared/media-assets/media-asset-contract";
+import { normalizeMimeType } from "@/server/media-assets/media-inspection";
 import { createModalClient, ModalApiError } from "./client";
 
 const batchIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,160}$/);
@@ -62,10 +64,11 @@ function readBatch(body: unknown, workflowId: string, batchId?: string) {
     counts[item.status]++;
     if (item.status !== "completed") continue;
     const images = item.assets?.filter(asset => asset.output_name === "image" && asset.role === "result") ?? [];
-    if (images.length !== 1 || images[0]!.content_type !== "image/png"
+    if (images.length !== 1 || !isAllowedMediaMimeType("image", normalizeMimeType(images[0]!.content_type))
       || images[0]!.download_path !== imagePath(batch.batch_id, item.item_id, images[0]!.asset_id)) {
       throw new ModalApiError("MODAL_BATCH_IMAGE_INVALID");
     }
+    images[0]!.content_type = normalizeMimeType(images[0]!.content_type);
   }
   const terminal = batch.status === "completed" || batch.status === "partial" || batch.status === "failed";
   if (batch.counts.total !== batch.items.length || batch.counts.pending !== counts.pending
@@ -98,10 +101,10 @@ export function createModalBatchClient(options: Parameters<typeof createModalCli
       if (response.status !== 200) throw new ModalApiError("MODAL_BATCH_RESPONSE_INVALID");
       return readBatch(response.body, workflowId, batchId);
     },
-    async download(batchId: string, itemId: string, asset: { asset_id: string; download_path: string }, maxBytes: number) {
+    async download(batchId: string, itemId: string, asset: { asset_id: string; download_path: string; content_type: string }, maxBytes: number) {
       if (asset.download_path !== imagePath(batchId, itemId, asset.asset_id))
         throw new ModalApiError("MODAL_BATCH_PATH_INVALID");
-      return client.downloadBatchImage(asset.download_path, maxBytes);
+      return client.downloadBatchImage(asset.download_path, asset.content_type, maxBytes);
     },
   };
 }

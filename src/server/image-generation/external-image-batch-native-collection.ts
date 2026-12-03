@@ -12,13 +12,14 @@ import type { GeneratedMediaArtifact } from "@/server/media-assets/generated-med
 import { cleanupUploadRetryAt, createStorageCleanupIntent, releaseStorageCleanupsForRequest } from "@/server/media-assets/media-cleanup-repository";
 import { createModalBatchClient } from "@/server/modal-comfyui/batch-client";
 import { modalBatchConnection, recordModalBatchRateLimit, waitForModalBatchRateLimit } from "@/server/modal-comfyui/batch-throttle";
+import { ModalApiError } from "@/server/modal-comfyui/client";
 import { logSafeError } from "@/server/observability/request-observability";
 import { saveImageGenerationResult } from "./image-generation-repository";
 import { uploadModalBatchImages } from "./storage/adapters/leemage-storage-adapter";
 
 const COLLECT_LEASE_MS = 90_000;
 const MAX_COLLECT_FAILURES = 5;
-// One group per process keeps even 20 maximum-size PNGs within the existing
+// One group per process keeps even 20 maximum-size images within the existing
 // generation output byte budget. Download and PUT concurrency are bounded.
 const COLLECT_GROUP_SIZE = 20;
 let collecting = false;
@@ -159,15 +160,43 @@ async function runCollections({ dispatch, items, token }: Collection) {
     if (connection.origin !== dispatch.origin || connection.principalHash !== dispatch.principalHash)
       throw new Error("MODAL_BATCH_CONNECTION_CHANGED");
     connectionHash = connection.principalHash;
-    const limits = modalExecutionLimits(modalConfigSchema.parse(dispatch.batch.modalConfig));
+    const config = modalConfigSchema.parse(dispatch.batch.modalConfig);
+    const limits = modalExecutionLimits(config);
     const client = createModalBatchClient(limits);
+    const loadSavedAssets = async () => {
+      if (!dispatch.statusPath) throw new Error("MODAL_BATCH_ASSET_MISSING");
+      await waitForModalBatchRateLimit(connection.principalHash);
+      const batch = await client.status(config.workflow_id, remoteId, dispatch.statusPath);
+      if (dispatch.remoteVersion && batch.workflow_version !== dispatch.remoteVersion)
+        throw new ModalApiError("MODAL_BATCH_VERSION_MISMATCH");
+      return new Map(batch.items.filter(item => item.status === "completed").map(item => [
+        item.item_id, item.assets!.find(asset => asset.output_name === "image" && asset.role === "result")!,
+      ]));
+    };
+    let savedAssets: ReturnType<typeof loadSavedAssets> | undefined;
     const downloads = (await mapWithConcurrency(items, OUTBOUND_CONCURRENCY, async work => {
       const { attempt } = work;
       try {
         if (!attempt.modalDownloadPath || !attempt.modalAssetId) throw new Error("MODAL_BATCH_ASSET_MISSING");
+        let contentType = attempt.modalAssetMimeType;
+        if (contentType === null) {
+          const asset = (await (savedAssets ??= loadSavedAssets())).get(attempt.requestId);
+          if (!asset || asset.asset_id !== attempt.modalAssetId || asset.download_path !== attempt.modalDownloadPath)
+            throw new ModalApiError("MODAL_BATCH_ASSET_MISMATCH");
+          contentType = asset.content_type;
+          const recoveredMimeType = contentType;
+          await withQueueTransaction(async tx => {
+            const now = await queueDatabaseNow(tx);
+            const updated = await tx.externalImageBatchAttempt.updateMany({
+              where: { id: attempt.id, modalCollectToken: token, modalCollectUntil: { gt: now }, modalCollectedAt: null },
+              data: { modalAssetMimeType: recoveredMimeType },
+            });
+            if (!updated.count) throw new Error("IMAGE_BATCH_COLLECTION_LEASE_LOST");
+          });
+        }
         await waitForModalBatchRateLimit(connection.principalHash);
         const output = await client.download(remoteId, attempt.requestId, {
-          asset_id: attempt.modalAssetId, download_path: attempt.modalDownloadPath,
+          asset_id: attempt.modalAssetId, download_path: attempt.modalDownloadPath, content_type: contentType,
         }, Math.min(limits.max_output_bytes, GENERATION_OUTPUT_LIMITS.image));
         const { width, height } = attempt.item.payload as ImageGenerationFormValues;
         return { work, output, width, height, requestId: attempt.requestId,

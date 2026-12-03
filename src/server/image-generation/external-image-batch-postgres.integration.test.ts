@@ -555,7 +555,7 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
     const dispatch = await prisma.modalImageBatchDispatch.findFirstOrThrow({ where: { batchId } });
     expect(dispatch).toMatchObject({ remoteId, statusPath: "/api/batches/" + remoteId });
     expect(await prisma.externalImageBatchAttempt.count({
-      where: { modalDispatchId: dispatch.id, modalCollectFailures: 0, modalCollectedAt: { not: null } },
+      where: { modalDispatchId: dispatch.id, modalAssetMimeType: "image/png", modalCollectFailures: 0, modalCollectedAt: { not: null } },
     })).toBe(20);
     expect(await prisma.queueReservation.count({
       where: { attempt: { job: { snapshotRef: "modal-image-batch:" + dispatch.id } }, releasedAt: null },
@@ -572,6 +572,7 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
     expect(interrupted).not.toBeNull();
     const controller = new AbortController();
     const posted: { key: string; body: string; parsed: WireBody }[] = [];
+    let recoveredStatusCalls = 0;
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
       const { pathname } = new URL(url);
       if (pathname === submitPath) {
@@ -588,6 +589,11 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
         );
         return Response.json(remoteBatch("retry-batch", parsed.items), { status: 202 });
       }
+      if (pathname === "/api/batches/first-batch") {
+        recoveredStatusCalls++;
+        const items = posted[0]!.parsed.items;
+        return Response.json(remoteBatch("first-batch", items, [items[1]!.item_id]));
+      }
       if (pathname.includes("/assets/image")) return new Response(png, { headers: { "Content-Type": "image/png" } });
       throw new Error("Unexpected provider request " + pathname);
     });
@@ -601,12 +607,18 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
       where: { id: interrupted!.attemptId },
       data: { startedAt: new Date(Date.now() - 61_000), leaseUntil: new Date(Date.now() - 1_000) },
     });
-    mocks.storage.mockRejectedValueOnce(new Error("fixture storage failure"));
+    mocks.storage.mockImplementationOnce(async (_payload, requestId: string) => {
+      await prisma.externalImageBatchAttempt.update({ where: { requestId }, data: { modalAssetMimeType: null } });
+      throw new Error("fixture storage failure on a legacy record");
+    });
     startNativeRunner();
     await expect.poll(async () => (await status(batchId)).summary.failed, { timeout: 10_000 }).toBe(1);
     await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 13_000 }).toBe(1);
     expect(posted).toHaveLength(2);
     expect(posted[1]).toEqual(posted[0]);
+    expect(recoveredStatusCalls).toBe(1);
+    expect(await prisma.externalImageBatchAttempt.findUnique({ where: { requestId: posted[0]!.parsed.items[0]!.item_id } }))
+      .toMatchObject({ modalAssetMimeType: "image/png", modalCollectFailures: 1, modalCollectedAt: expect.any(Date) });
     expect(await prisma.queueAttempt.count({ where: { jobId: interrupted!.job.id } })).toBe(1);
     expect(fetch.mock.calls.filter(([url]) => url.includes("/assets/image"))).toHaveLength(2);
     const old = (await status(batchId)).items[1]!.requestId;

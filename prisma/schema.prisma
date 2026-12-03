@@ -180,6 +180,7 @@ model ExternalImageBatchAttempt {
   modalDispatch    ModalImageBatchDispatch? @relation(fields: [modalDispatchId], references: [id], onDelete: Restrict)
   modalAssetId     String?
   modalDownloadPath String?
+  modalAssetMimeType String?
   modalRetryable   Boolean?
   modalCollectAt   DateTime?
   modalCollectToken String?

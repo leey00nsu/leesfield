@@ -4,6 +4,8 @@ import { fileTypeFromBuffer } from "file-type";
 import { resolveInputImageBuffer } from "@/server/shared/input-image-resolver";
 import { measureProvider } from "@/server/observability/request-observability";
 import { mediaUploadLimits } from "@/shared/media-assets/media-upload-limits.mjs";
+import { isAllowedMediaMimeType } from "@/shared/media-assets/media-asset-contract";
+import { normalizeMimeType } from "@/server/media-assets/media-inspection";
 
 export class ModalApiError extends Error {
  remoteStopped?:boolean;
@@ -87,12 +89,15 @@ export function createModalClient(timeoutMs=30_000, options: Partial<z.infer<typ
   origin:connection.origin,
   json:async (path:string,init:RequestInit={}) => (await jsonResponse(path,init)).body,
   jsonResponse,
-  async downloadBatchImage(path:string,limit:number) {
+  async downloadBatchImage(path:string,expectedMime:string,limit:number) {
    if (!batchReadPath.test(path) || !path.includes("/assets/")) throw new ModalApiError("MODAL_PATH_INVALID");
+   const contentType = normalizeMimeType(expectedMime);
+   if (!isAllowedMediaMimeType("image", contentType)) throw new ModalApiError("MODAL_OUTPUT_MEDIA");
    const {bytes,mime}=await request(path,{},limit);
-   if (mime!=="image/png" || (await fileTypeFromBuffer(bytes))?.mime!=="image/png")
+   if (normalizeMimeType(mime ?? "") !== contentType
+     || normalizeMimeType((await fileTypeFromBuffer(bytes).catch(() => undefined))?.mime ?? "") !== contentType)
     throw new ModalApiError("MODAL_OUTPUT_MEDIA");
-   return {buffer:bytes,contentType:"image/png" as const,bytes:bytes.length};
+   return {buffer:bytes,contentType,bytes:bytes.length};
   },
   async upload(source:string,media:"image"|"video"|"audio"="image",idempotencyKey?:string) {
    const input=await resolveInputImageBuffer(source,{invalidErrorCode:"MODAL_INPUT_INVALID",tooLargeErrorCode:"MODAL_INPUT_TOO_LARGE",timeoutMs:Math.min(remaining(),limits.upload_timeout_ms),maxBytes:Math.min(limits.max_input_bytes,mediaUploadLimits()[media])});

@@ -92,7 +92,8 @@ async function persistResponse(dispatchId: string, response: BatchResponse, cont
       if (item.status === "completed" && !attempt.modalDownloadPath && attempt.state !== "failed") {
         const asset = item.assets!.find(asset => asset.output_name === "image" && asset.role === "result")!;
         await tx.externalImageBatchAttempt.update({ where: { id: attempt.id }, data: {
-          modalAssetId: asset.asset_id, modalDownloadPath: asset.download_path, modalCollectAt: now,
+          modalAssetId: asset.asset_id, modalDownloadPath: asset.download_path,
+          modalAssetMimeType: asset.content_type, modalCollectAt: now,
         } });
         markQueueWorkTx(tx);
       } else if (item.status === "failed" && attempt.state !== "failed" && !attempt.modalDownloadPath) {

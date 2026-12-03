@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { imageGenerationDefaults } from "@/features/image-generation/model/image-generation-schema";
+import { imageFormatFixtures } from "@/test-utils/image-format-fixtures";
 
 const baseEnv = {
   LEEMAGE_API_KEY: process.env.LEEMAGE_API_KEY,
@@ -120,5 +121,32 @@ describe("leemageStorageAdapter", () => {
     expect(bulkPresign.mock.calls[1]?.[1].items[0]).toEqual(bulkPresign.mock.calls[0]?.[1].items[0]);
     expect(bulkConfirm).toHaveBeenCalledOnce();
     expect(put).toHaveBeenCalledOnce();
+  });
+
+  it.each(imageFormatFixtures)("stores $mime with .$extension and the original bytes", async ({ mime, extension, base64 }) => {
+    const buffer = Buffer.from(base64, "base64");
+    const bulkPresign = vi.fn().mockResolvedValue({ results: [{
+      index: 0, item_id: "request", status: "upload_ready", fileId: "file", presignedUrl: "https://upload.example/image",
+    }] });
+    const bulkConfirm = vi.fn().mockResolvedValue({ results: [{ index: 0, fileId: "file", status: "confirmed" }] });
+    const get = vi.fn().mockResolvedValue({
+      id: "file", url: "https://cdn.example.com/original." + extension, mimeType: mime, size: buffer.length, variants: [],
+    });
+    const put = vi.fn().mockResolvedValue({ status: 200, headers: {}, body: Buffer.alloc(0) });
+    vi.doMock("leemage-sdk", () => ({ LeemageClient: class { files = { bulkPresign, bulkConfirm, get }; } }));
+    vi.doMock("@/server/http/safe-remote", () => ({ requestRemote: put }));
+    Object.assign(process.env, { LEEMAGE_API_KEY: "test-key", LEEMAGE_PROJECT_ID: "project-id" });
+    const { uploadModalBatchImages } = await import("./leemage-storage-adapter");
+    const uploaded = await uploadModalBatchImages([{
+      requestId: "request", output: { buffer, contentType: mime }, width: 16, height: 16, protect: vi.fn(),
+    }]);
+
+    expect(uploaded.get("request")).toMatchObject({ status: "fulfilled", value: { mimeType: mime, bytes: buffer.length } });
+    expect(bulkPresign).toHaveBeenCalledWith("project-id", { items: [expect.objectContaining({
+      item_id: "request", fileName: expect.stringMatching(new RegExp("\\." + extension + "$")), contentType: mime,
+    })] });
+    expect(put).toHaveBeenCalledWith("https://upload.example/image", expect.objectContaining({
+      body: buffer, headers: expect.objectContaining({ "Content-Type": mime }),
+    }));
   });
 });
