@@ -4,6 +4,7 @@ import { inQueueDomainTransaction } from "@/server/job-queue/job-queue-domain-tr
 import { generationOutputUrl, generationOutputAssetSelect } from "@/server/history/generation-output-availability";
 import { snapshotRequest } from '@/server/generation-request/request-snapshot';
 import type { CinemaSnapshot } from "@/shared/cinema/cinema-contract";
+import type { ModalConfig } from "@/shared/model-catalog/modal-comfyui-contract";
 import type { GeneratedMediaArtifact } from "@/server/media-assets/generated-media-artifact";
 import { parseImageVariants } from "@/shared/media-assets/image-variants";
 import { Prisma } from "@prisma/client";
@@ -35,6 +36,7 @@ export async function prepareImageGenerationRecord(
   inputAssetRefs?: readonly GenerationInputAssetRef[],
   cinema?: CinemaSnapshot,
   outputProjectIds?: string[],
+  modalBatchConfig?: ModalConfig,
 ) {
   const requestParams: Prisma.InputJsonValue = requestSnapshot ?? {
     dynamicParams: payload.dynamicParams ? JSON.parse(JSON.stringify(payload.dynamicParams)) : undefined,
@@ -58,6 +60,7 @@ export async function prepareImageGenerationRecord(
   const refs = inputAssetRefs ?? inputAssetRefsFromSnapshot("image", requestParams);
   const persistedRequest = await snapshotRequest("image", { ...(requestParams as Record<string, unknown>), ...(cinema ? { cinema } : {}) }, {
     inputAssets: inputAssetRefs,
+    modalBatchConfig,
   });
   const data = {
     ownerEmail,

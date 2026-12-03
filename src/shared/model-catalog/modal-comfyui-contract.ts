@@ -27,7 +27,7 @@ export const modalManagedWorkflowSchema = z.object({
  category:z.enum(["image","video","audio"]), output_media:z.array(z.enum(["image","video","audio","text"])).length(1),
  input_schema:inputSchema, advanced_schema:inputSchema,
  ui_workflow_file:z.string().optional(), job_path:z.string().optional(),
- batch:z.object({ path:z.string(), max_items:z.number().int().positive() }).optional(),
+ batch:z.object({ path:z.string(), max_items:z.number().int().positive(), advanced_schema:inputSchema.optional() }).optional(),
  limits:modalExecutionLimitsSchema.partial().optional(),
  outputs:z.record(z.string(),z.object({role:z.enum(["result","preview"]),output_name:z.string().regex(/^[a-z][a-z0-9_]{0,127}$/).optional()}).strict()).optional(),
  required_outputs:z.array(z.string().min(1)).optional(),
@@ -47,13 +47,22 @@ export const modalWorkflowSchema = modalManagedWorkflowSchema.safeExtend({capabi
  for(const name of Object.keys(w.advanced_schema.properties)) if(name in w.input_schema.properties) ctx.addIssue({code:"custom",message:"MODAL_DUPLICATE_INPUT:"+name});
 });
 export type ModalWorkflow=z.infer<typeof modalWorkflowSchema>;
+export function modalBatchWorkflow(workflow: ModalWorkflow): ModalWorkflow {
+ const advancedSchema = workflow.batch?.advanced_schema;
+ return advancedSchema ? { ...workflow, advanced_schema: advancedSchema } : workflow;
+}
 export const modalConfigSchema=z.object({
  connection_id:z.literal("default"), workflow_id:modalWorkflowIdSchema,
  timeout_ms:z.number().int().min(1000).max(86_400_000).default(900_000),
  limits:modalExecutionLimitsSchema.partial().optional(), workflow:modalWorkflowSchema,
 }).strict().superRefine((c,ctx)=>{
  if(c.workflow_id!==c.workflow.id)ctx.addIssue({code:"custom",message:"MODAL_WORKFLOW_ID"});
- try{modalInputContract(c.workflow);}catch(error){ctx.addIssue({code:"custom",message:error instanceof Error?error.message:"MODAL_WORKFLOW_SCHEMA"});}
+ try {
+  modalInputContract(c.workflow);
+  if (c.workflow.batch?.advanced_schema) modalInputContract(modalBatchWorkflow(c.workflow));
+ } catch (error) {
+  ctx.addIssue({code:"custom",message:error instanceof Error?error.message:"MODAL_WORKFLOW_SCHEMA"});
+ }
 });
 export type ModalConfig=z.infer<typeof modalConfigSchema>;
 export const modalManagedConfigSchema=z.object({

@@ -1,7 +1,7 @@
 import { setTimeout } from "node:timers/promises";
 import { gradioInputValues } from "@/shared/model-catalog/gradio-contract";
 import { hasPlatformPermission, parseApiKeyPermissions } from "@/shared/api/platform-permissions";
-import { modalConfigSchema, modalExecutionLimits, modalInputContract, type ModalConfig } from "@/shared/model-catalog/modal-comfyui-contract";
+import { modalBatchWorkflow, modalConfigSchema, modalExecutionLimits, modalInputContract, type ModalConfig } from "@/shared/model-catalog/modal-comfyui-contract";
 import { prisma } from "@/server/db/prisma";
 import { buildImagePayload, getImageRuntimeState } from "@/server/generation-worker/generation-payload";
 import type { QueueFailure } from "@/server/job-queue/contracts";
@@ -39,7 +39,9 @@ function fail(code: string, executionStopped: boolean): never {
 }
 
 async function buildBody(config: ModalConfig, dispatch: Awaited<ReturnType<typeof getDispatch>>, context: QueueExecutionContext, principalHash: string) {
-  const contract = modalInputContract(config.workflow);
+  const workflow = modalBatchWorkflow(config.workflow);
+  const contract = modalInputContract(workflow);
+  const wireConfig = { ...config, workflow };
   const runtime = await getImageRuntimeState();
   if (!runtime) fail("MODEL_NOT_FOUND", true);
   const limits = modalExecutionLimits(config);
@@ -50,7 +52,7 @@ async function buildBody(config: ModalConfig, dispatch: Awaited<ReturnType<typeo
   for (const generation of dispatch.imageBatch.generations) {
     const payload = await buildImagePayload(generation, runtime);
     const values = gradioInputValues(contract, payload);
-    const wire = await prepareModalWorkflowInputs(config, contract, values, async (source, media, field, index) => {
+    const wire = await prepareModalWorkflowInputs(wireConfig, contract, values, async (source, media, field, index) => {
       while (true) {
         await waitForModalBatchRateLimit(principalHash, context.signal);
         await context.assertOwned();

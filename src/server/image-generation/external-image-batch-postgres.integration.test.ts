@@ -20,6 +20,7 @@ import { ModalApiError } from "@/server/modal-comfyui/client";
 import { buildModalModelDraft } from "@/server/modal-comfyui/importer";
 import { invalidateModelCatalogCache } from "@/server/model-catalog/catalog-service";
 import type { ExternalImageBatchStatus } from "@/shared/api/external-image-batch-contract";
+import { modalConfigSchema } from "@/shared/model-catalog/modal-comfyui-contract";
 import { claimFixtureQueueJob, removeFixtureQueueJobs, useSharedQueueFixture } from "@/test-utils/job-queue-postgres";
 import { postgresIntegrationEnabled } from "@/test-utils/postgres-integration";
 import { dispatchExternalImageBatches } from "./external-image-batch-dispatch";
@@ -562,10 +563,54 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
     })).toBe(0);
   }, 30_000);
 
-  it("reclaims a lost receipt, then retries only the failed generation and reuses an existing PNG on storage failure", async () => {
+  it("preserves per-item quality through receipt replay and retry while reusing stored PNG results", async () => {
     vi.stubEnv("MODAL_COMFY_URL", "https://fixture.modal.run");
     vi.stubEnv("MODAL_COMFY_API_KEY", "native-restart");
-    const batchId = await nativeReceipt(2);
+    const native = await prisma.modelCatalog.findUniqueOrThrow({ where: { id: nativeModelId } });
+    const legacy = modalConfigSchema.parse(native.providerConfig);
+    const qualityDraft = buildModalModelDraft({
+      ...legacy.workflow,
+      batch: {
+        ...legacy.workflow.batch,
+        advanced_schema: {
+          ...legacy.workflow.advanced_schema,
+          properties: {
+            ...legacy.workflow.advanced_schema.properties,
+            cfg: { type: "number", minimum: 1, maximum: 10, default: 1 },
+            quality: { type: "integer", minimum: 0, maximum: 100, default: 100 },
+          },
+        },
+      },
+    });
+    const model = await prisma.modelCatalog.create({ data: {
+      ...qualityDraft, key: modelKey + "-quality", isActive: true,
+      providerConfig: qualityDraft.providerConfig as Prisma.InputJsonValue,
+      parameters: qualityDraft.parameters as Prisma.InputJsonValue,
+    } });
+    invalidateModelCatalogCache();
+    const base = { type: "image", model: model.id, projectIds: [projectId] };
+    const item = (position: number, advanced: Record<string, unknown> = {}) => ({
+      comboKey: "combo-" + position,
+      dynamicParams: { prompt: "Food " + position, width: 256, height: 256, seed: 73, ...advanced },
+    });
+    const invalidOptions = [
+      ...["80", 80.5, -1, 101, null].map(advanced__quality => ({ advanced__quality })),
+      { advanced__undeclared: 1 },
+    ];
+    for (const invalid of invalidOptions) {
+      const rejected = await submit(post(baseUrl, { ...base, items: [item(0, invalid)] }, randomUUID()));
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({ message: "INVALID_MODEL_INPUT" });
+    }
+    expect(await prisma.externalImageBatch.count({ where: { ownerEmail } })).toBe(0);
+    const submitted = await submit(post(baseUrl, { ...base, items: [
+      item(0, { advanced__quality: 0 }),
+      item(1, { advanced__quality: 80, advanced__steps: 9, advanced__cfg: 1.5 }),
+      item(2, { advanced__quality: 100 }),
+      item(3),
+    ] }, randomUUID()));
+    expect(submitted.status).toBe(202);
+    const { batchId } = await submitted.json();
     await dispatchExternalImageBatches();
     const handler = generationQueueHandlers.find(candidate => candidate.kind === "generate_image")!;
     const interrupted = await claimQueueJob(randomUUID(), handler.prepareTx);
@@ -603,30 +648,41 @@ describe.skipIf(!postgresIntegrationEnabled)("external generation batches with P
     })).rejects.toThrow();
     const persisted = await prisma.modalImageBatchDispatch.findFirstOrThrow({ where: { batchId } });
     expect(persisted).toMatchObject({ body: posted[0]!.body, idempotencyKey: posted[0]!.key, remoteId: null });
+    expect(posted[0]!.parsed.items.map(({ advanced }) => advanced)).toEqual([
+      { steps: 8, cfg: 1, quality: 0 },
+      { steps: 9, cfg: 1.5, quality: 80 },
+      { steps: 8, cfg: 1, quality: 100 },
+      { steps: 8, cfg: 1, quality: 100 },
+    ]);
     await prisma.queueAttempt.update({
       where: { id: interrupted!.attemptId },
       data: { startedAt: new Date(Date.now() - 61_000), leaseUntil: new Date(Date.now() - 1_000) },
     });
+    let storageRetryRequestId: string | undefined;
     mocks.storage.mockImplementationOnce(async (_payload, requestId: string) => {
+      storageRetryRequestId = requestId;
       await prisma.externalImageBatchAttempt.update({ where: { requestId }, data: { modalAssetMimeType: null } });
       throw new Error("fixture storage failure on a legacy record");
     });
     startNativeRunner();
     await expect.poll(async () => (await status(batchId)).summary.failed, { timeout: 10_000 }).toBe(1);
-    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 13_000 }).toBe(1);
+    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 13_000 }).toBe(3);
     expect(posted).toHaveLength(2);
     expect(posted[1]).toEqual(posted[0]);
     expect(recoveredStatusCalls).toBe(1);
-    expect(await prisma.externalImageBatchAttempt.findUnique({ where: { requestId: posted[0]!.parsed.items[0]!.item_id } }))
+    expect(storageRetryRequestId).toBeDefined();
+    expect(await prisma.externalImageBatchAttempt.findUnique({ where: { requestId: storageRetryRequestId! } }))
       .toMatchObject({ modalAssetMimeType: "image/png", modalCollectFailures: 1, modalCollectedAt: expect.any(Date) });
     expect(await prisma.queueAttempt.count({ where: { jobId: interrupted!.job.id } })).toBe(1);
-    expect(fetch.mock.calls.filter(([url]) => url.includes("/assets/image"))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(([url]) => url.includes("/assets/image"))).toHaveLength(4);
     const old = (await status(batchId)).items[1]!.requestId;
+    await prisma.modelCatalog.update({ where: { id: model.id }, data: { providerConfig: native.providerConfig as Prisma.InputJsonValue } });
+    invalidateModelCatalogCache();
     expect((await retryItems(batchId, ["combo-1"], randomUUID())).status).toBe(202);
-    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 12_000 }).toBe(2);
+    await expect.poll(async () => (await status(batchId)).summary.completed, { timeout: 12_000 }).toBe(4);
     expect(posted[2]!.key).not.toBe(posted[0]!.key);
     expect(posted[2]!.parsed.items).toEqual([{ ...posted[0]!.parsed.items[1], item_id: (await status(batchId)).items[1]!.requestId }]);
     expect(posted[2]!.parsed.items[0]!.item_id).not.toBe(old);
-    expect(await prisma.assetProjectMembership.count({ where: { projectId } })).toBe(2);
+    expect(await prisma.assetProjectMembership.count({ where: { projectId } })).toBe(4);
   }, 35_000);
 });

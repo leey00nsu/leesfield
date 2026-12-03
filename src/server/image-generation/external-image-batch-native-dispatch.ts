@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ExternalImageBatch, ExternalImageBatchAttempt, ExternalImageBatchItem, Prisma } from "@prisma/client";
 import type { ImageGenerationFormValues } from "@/features/image-generation/model/image-generation-schema";
+import { modalConfigSchema } from "@/shared/model-catalog/modal-comfyui-contract";
 import { beginSubmission, hashSubmissionPayload, submissionScope } from "@/server/generation-admission/submission-ledger";
 import { inputAssetRefsFromSnapshot, linkGenerationInputAssets } from "@/server/generation-request/generation-input-assets";
 import { enqueueQueueJobTx, queueScopeDigest } from "@/server/job-queue/job-queue-registration";
@@ -25,6 +26,8 @@ export async function dispatchModalImageBatchTx(
     });
     return true;
   };
+  const config = modalConfigSchema.safeParse(batch.modalConfig);
+  if (!config.success || !config.data.workflow.batch) return fail("MODAL_BATCH_NOT_CONFIGURED");
   if (assetIds.length && await tx.mediaAsset.count({
     where: { id: { in: assetIds }, ownerEmail: batch.ownerEmail, status: "completed" },
   }) !== assetIds.length) {
@@ -60,7 +63,7 @@ export async function dispatchModalImageBatchTx(
   const id = randomUUID();
   const prepared = await Promise.all(items.map((item, index) => prepareImageGenerationRecord(
     item.payload as ImageGenerationFormValues, batch.ownerEmail, batch.apiKeyId,
-    null, undefined, refs[index], undefined, batch.projectIds,
+    null, undefined, refs[index], undefined, batch.projectIds, config.data,
   )));
   await tx.imageGenerationBatch.create({ data: { id, ownerEmail: batch.ownerEmail } });
   await tx.modalImageBatchDispatch.create({ data: { id, batchId: batch.id, idempotencyKey: "leesfield-batch-" + id } });

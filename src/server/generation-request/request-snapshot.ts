@@ -1,5 +1,6 @@
 import { getModelCatalog } from "@/server/model-catalog/catalog-service";
 import { getGradioContract, gradioInputValues } from "@/shared/model-catalog/gradio-contract";
+import { modalBatchWorkflow, type ModalConfig } from "@/shared/model-catalog/modal-comfyui-contract";
 import type { Prisma } from "@prisma/client";
 import { modelCatalogSchema } from "@/server/model-catalog/catalog-schema";
 import {
@@ -17,6 +18,7 @@ type Model = {type: string; parameters?: unknown; providerConfig?: unknown};
 
 export type SnapshotRequestOptions = {
   inputAssets?: readonly GenerationInputAssetRef[];
+  modalBatchConfig?: ModalConfig;
 };
 
 const SENSITIVE_SETTING = /(?:api[_-]?key|authorization|password|secret|token|credential)/i;
@@ -95,15 +97,24 @@ export async function snapshotRequest(
   payload: Record<string, unknown>,
   options: SnapshotRequestOptions = {},
 ) {
-  const model = (await getModelCatalog()).find(model => model.type === type && model.key === payload.model);
-  if (!model) throw new Error("MODEL_NOT_FOUND");
-  const requestSettings = displayValue(requestInputs(model, payload));
+  const catalogModel = (await getModelCatalog()).find(model => model.type === type && model.key === payload.model);
+  if (!catalogModel) throw new Error("MODEL_NOT_FOUND");
+  const batchConfig = options.modalBatchConfig;
+  // Batch admission has already resolved defaults against the frozen contract.
+  const model = batchConfig && catalogModel.type === "image" ? {
+    ...catalogModel,
+    provider: "modal_comfyui" as const,
+    providerConfig: { ...batchConfig, workflow: modalBatchWorkflow(batchConfig.workflow) },
+    parameters: {},
+  } : catalogModel;
+  const settings = requestInputs(model, payload);
+  const requestSettings = displayValue(settings);
   const promptFields = getGradioContract(model)?.inputs.filter(field => field.canonical === "prompt").map(field => field.name)
     ?? Object.entries(recordObject(model.parameters)).flatMap(([key, config]) => {
       const binding = recordObject(recordObject(config).binding);
       return binding.canonicalKey === "prompt" ? [typeof binding.parameterName === "string" ? binding.parameterName : key] : [];
     });
-  const request = getGradioContract(model) ? { ...payload, dynamicParams: requestInputs(model, payload) } : payload;
+  const request = getGradioContract(model) ? { ...payload, dynamicParams: settings } : payload;
   const inputAssets = normalizeGenerationInputAssetRefs(
     type === "image" || type === "audio" || type === "video" ? type : "image",
     options.inputAssets ?? inputAssetRefsFromSnapshot(

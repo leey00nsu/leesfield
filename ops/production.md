@@ -213,6 +213,8 @@ QueueJob 등록은 업무 접수와 같은 transaction이다. paused 또는 DB �
 
 Modal 이미지 모델의 외부 배치는 모델에 저장된 `batch.path`·`batch.max_items`로 배차한다. Modal 측에도 같은 기본 환경변수와 상한이 있으며, 신규 접수에는 두 한도 중 작은 값을 사용한다. 기존 모델에 배치를 활성화하려면 Modal 관리자 가져오기에서 현재 워크플로 계약을 읽고 기존 모델을 갱신한다. 워크플로 결과가 PNG에서 WebP 등으로 바뀔 때는 호환 수집기와 스키마를 먼저 배포한 후 기존 모델의 워크플로 버전과 결과 MIME을 갱신한다. 저장된 원격 ID의 결과는 원래 이미지 형식으로 수집하며, 응답 유실 뒤 제출을 재생할 때는 기존 본문과 멱등 키를 사용한다.
 
+Modal이 `batch.advanced_schema`를 제공하면 신규 배치 접수와 Modal 전송에서 이 계약을 사용한다. Z-Image Turbo WebP 배치 항목의 `dynamicParams.advanced__quality`는 정수 0~100을 받으며 Modal의 `advanced.quality`로 전달된다. 생략하거나 100을 지정하면 무손실이다. 호환 코드 배포 뒤 기존 운영 모델의 최신 계약을 다시 가져온 후 `batch.advanced_schema.properties.quality` 저장을 확인한다. 워크플로 버전 값이 같아도 배치 스키마는 추가될 수 있다. 기접수 배치의 생성 재시도는 최초 입력과 계약을 사용하며 결과 저장만 실패한 항목은 기존 결과를 수집한다.
+
 응답이 유실되면 최초 접수 또는 재시도에 보낸 API 키와 `Idempotency-Key`, 본문을 그대로 사용해 응답을 다시 받는다. `GET /api/external/generations/batches/{batchId}`에서 comboKey별 상태, requestId, 매체별 결과 URL(`images`, `videos`, `audios`) 또는 안전한 실패 코드를 확인한다. 운영자는 requestId로 공통 큐와 DLQ를 찾을 수 있다. `reconciliation_required`는 관리자 reconcile로 원격 종료를 먼저 확인한다. 외부 배치 항목의 확정 실패는 배치 retry 경로에서 새 시도로 등록하며 원격 완료가 확인된 이미지 저장 실패는 기존 Modal 결과를 회수한다.
 
 Modal 배치 조정 작업은 대표 요청의 공통 큐 작업으로 모델·공용 슬롯을 한 자리에 예약한다. 워커가 재시작되면 기존 예약과 제출을 이어받고, 원격 종료 뒤에는 미수집 결과의 다운로드와 저장만 계속한다. 상태·결과 경로에서 429가 반환되면 해당 Modal 연결의 `Retry-After`를 DB에 기록한다. 배치 기록 만료나 연결 변경으로 확인이 필요한 경우 새 요청을 제출하기 전에 원격 배치와 자산의 증거를 확인한다.

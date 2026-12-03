@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("@/server/model-catalog/catalog-service",()=>({getModelCatalog:vi.fn()}));
 import workflows from "./fixtures/workflows.json";
 import { buildModalModelDraft } from "./importer";
-import { modalInputContract, modalConfigSchema } from "@/shared/model-catalog/modal-comfyui-contract";
+import { modalBatchWorkflow, modalInputContract, modalConfigSchema } from "@/shared/model-catalog/modal-comfyui-contract";
 import { gradioInputValues, getGradioContract } from "@/shared/model-catalog/gradio-contract";
 import { modelCatalogSchema, modelCatalogInputSchema } from "@/server/model-catalog/catalog-schema";
 import { getExternalModelInput } from "@/server/external-api/model-input";
@@ -53,6 +53,24 @@ describe("Modal managed workflow contract (external API 1.3.0)",()=>{
    { path: "https://example.modal.run" + path, max_items: 500 },
    { path: "/api/workflows/other/batches", max_items: 500 },
   ]) expect(() => buildModalModelDraft({ ...workflow, batch })).toThrow();
+ });
+ it("preserves batch-only advanced inputs without exposing them in the single-image contract", () => {
+  const raw = workflows.find(workflow => workflow.id === "krea2-t2i")!;
+  const quality = { type: "integer", minimum: 0, maximum: 100, default: 100 };
+  const advancedSchema = {
+   ...raw.advanced_schema,
+   properties: { ...raw.advanced_schema.properties, quality },
+  };
+  const batch = { path: "/api/workflows/" + raw.id + "/batches", max_items: 500, advanced_schema: advancedSchema };
+  const draft = buildModalModelDraft({ ...raw, batch });
+  const config = modalConfigSchema.parse(modelCatalogInputSchema.parse(draft).providerConfig);
+  expect(config.workflow.batch?.advanced_schema?.properties.quality).toEqual(quality);
+  expect(modalBatchWorkflow(config.workflow).advanced_schema.properties.quality).toEqual(quality);
+  expect(draft.parameters).not.toHaveProperty("advanced__quality");
+  expect(modalInputContract(config.workflow).inputs.some(field => field.name === "advanced__quality")).toBe(false);
+  expect(() => buildModalModelDraft({
+   ...raw, batch: { ...batch, advanced_schema: { ...advancedSchema, required: ["undeclared"] } },
+  })).toThrow();
  });
  it("preserves required file, namespace, integer precision and schema bounds",()=>{
   const raw=workflows.find(w=>w.id==="krea2-identity-edit")!;
