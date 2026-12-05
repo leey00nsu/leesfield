@@ -13,6 +13,7 @@ import { HistoryRequestSettings } from "../ui/history-request-settings";
 import { Copy } from "lucide-react";
 import type { GenerationHistoryItem, GenerationHistoryStatus } from "@/entities/generation/model/types";
 import type { MonitoringRequestDetail } from "@/features/monitoring-dashboard/model/types";
+import type { HistoryGpuCost } from "@/shared/generation/history-detail";
 import { useGenerationHistoryDetail } from "../hook/use-generation-history-detail";
 import { useMediaAsset } from "@/features/media-assets/hook/use-media-assets";
 import type { PromptSource } from "@/shared/generation-graph/prompt-provenance";
@@ -35,6 +36,22 @@ function toHistoryStatus(status: string): GenerationHistoryStatus | null {
   return HISTORY_STATUSES.has(status as GenerationHistoryStatus)
     ? (status as GenerationHistoryStatus)
     : null;
+}
+
+function gpuCostAmount(cost: HistoryGpuCost, locale: string, t: ReturnType<typeof useTranslations<"history">>) {
+  if (cost.status === "pending") return t("detail.gpuCostPending");
+  if (cost.usd === null) return t("detail.gpuCostUnknown");
+  if (cost.status === "no_gpu") return t("detail.gpuNoUsage");
+  const formatter = new Intl.NumberFormat(locale, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const tiny = cost.usd > 0 && cost.usd < 0.0001;
+  return t(tiny ? "detail.gpuCostBelow" : "detail.gpuCostUsd", { amount: formatter.format(tiny ? 0.0001 : cost.usd) });
+}
+
+function gpuUsage(cost: HistoryGpuCost, locale: string, t: ReturnType<typeof useTranslations<"history">>) {
+  const gpu = cost.gpuType && cost.gpuCount !== null ? `${cost.gpuType} × ${cost.gpuCount}` : cost.gpuType;
+  const time = cost.seconds === null ? null
+    : t("detail.gpuSeconds", { seconds: new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(cost.seconds) });
+  return [gpu, time].filter(Boolean).join(" · ");
 }
 
 /** Owned results keep their original media URL but decode bytes through the authenticated content route. */
@@ -99,6 +116,7 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
   const detail = isText ? null : detailQuery.data ?? null;
   const hydrated = hydrateHistoryItem(item, detail);
   const hydratedItem = output ? { ...hydrated, assetId: output.id, resultUrl: output.url, thumbnailUrl: output.url, imageVariants: output.imageVariants } : hydrated;
+  const gpuCost = !isText && item.origin !== "edit" ? detail?.gpuCost : undefined;
   const previewUrl = hydratedItem.resultUrl ?? hydratedItem.thumbnailUrl;
   const dateFormatter = new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -186,6 +204,22 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
       value: hydratedItem.sourceAssetIds?.join(", ") || "-",
     },
   ];
+  const gpuUsageText = gpuCost ? gpuUsage(gpuCost, locale, tHistory) : "";
+  const gpuRows = gpuCost ? [
+    { label: tHistory("detail.gpuEstimatedCost"), value: gpuCostAmount(gpuCost, locale, tHistory) },
+    ...(gpuUsageText ? [{ label: tHistory("detail.gpuUsage"), value: gpuUsageText }] : []),
+    ...(gpuCost.batch ? [{ label: tHistory("detail.gpuBatchCombo"), value: gpuCost.batch.comboKey }] : []),
+  ] : [];
+  const calculationRows = gpuCost ? [
+    ...(gpuCost.usd !== null ? [{ label: tHistory("detail.gpuStoredCost"), value: tHistory("detail.gpuCostUsd", { amount: String(gpuCost.usd) }) }] : []),
+    ...(gpuCost.rateUsdPerSecond !== null ? [{
+      label: tHistory("detail.gpuRate"), value: tHistory("detail.gpuRateUsd", { amount: String(gpuCost.rateUsdPerSecond) }),
+    }] : []),
+    ...(gpuCost.rateVersion ? [{ label: tHistory("detail.gpuRateVersion"), value: gpuCost.rateVersion }] : []),
+    ...(gpuCost.modalJobId ? [{ label: tHistory("detail.gpuModalJobId"), value: gpuCost.modalJobId }] : []),
+    ...(gpuCost.batch?.modalBatchId ? [{ label: tHistory("detail.gpuModalBatchId"), value: gpuCost.batch.modalBatchId }] : []),
+    ...(gpuCost.batch ? [{ label: tHistory("detail.gpuModalItemId"), value: gpuCost.batch.modalItemId }] : []),
+  ] : [];
 
   const renderMediaPreview = ({
     label,
@@ -319,7 +353,16 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
   );
 
   const metadataTab = (
-    <AppDetailSection className="p-4">
+    <AppDetailSection className="space-y-4 p-4">
+      {gpuRows.length > 0 && renderRows(gpuRows)}
+      {calculationRows.length > 0 && (
+        <details className="border-t border-white/10 pt-3 text-sm">
+          <summary className="cursor-pointer rounded-sm text-white/70 focus-visible:outline-2 focus-visible:outline-offset-2">
+            {tHistory("detail.gpuCalculation")}
+          </summary>
+          <div className="mt-3">{renderRows(calculationRows)}</div>
+        </details>
+      )}
       {renderRows(metadataRows)}
     </AppDetailSection>
   );

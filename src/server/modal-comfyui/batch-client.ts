@@ -26,6 +26,7 @@ const batchSchema = z.object({
   items: z.array(z.object({
     item_id: itemIdSchema,
     status: z.enum(["pending", "completed", "failed"]),
+    usage: z.unknown().optional(),
     error: z.object({
       code: z.string().regex(/^[a-z][a-z0-9_]{0,95}$/),
       retryable: z.boolean().optional(),

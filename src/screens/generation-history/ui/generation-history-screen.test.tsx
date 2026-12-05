@@ -120,6 +120,27 @@ describe("GenerationHistoryScreen", () => {
     });
   });
 
+  it.each([
+    ["estimated", 0.00002, "< $0.0001 USD"],
+    ["no_gpu", 0, "$0.00 · GPU 미사용"],
+    ["pending", null, "측정 대기"],
+    ["unknown", null, "미확인"],
+    ["non-modal", null, null],
+  ] as const)("shows the %s cost state in the history metadata", (status, usd, expected) => {
+    useGenerationHistoryListMock.mockReturnValue({ items: [detailFixture], total: 1, isLoading: false,
+      sentinelRef: { current: null }, removeItem: vi.fn() });
+    const gpuCost = status === "non-modal" ? undefined : {
+      status, usd, gpuType: null, gpuCount: null, seconds: null, rateUsdPerSecond: null,
+      rateVersion: null, modalJobId: null, batch: null,
+    };
+    useMonitoringRequestDetailMock.mockReturnValue({ data: { ...detailFixture, assets: [], gpuCost } });
+    renderWithIntl(<GenerationHistoryScreen />);
+    fireEvent.click(screen.getByTestId("history-list"));
+    fireEvent.click(screen.getByRole("tab", { name: "메타데이터" }));
+    if (expected) expect(screen.getByText(expected)).toBeVisible();
+    else expect(screen.queryByText("GPU 추정 비용")).not.toBeInTheDocument();
+  });
+
   it("separates model and prompt filters and defaults video autoplay on", async () => {
     useGenerationHistoryListMock.mockReturnValue({items:[],isLoading:false,isFetchingNextPage:false,hasNextPage:false,error:null,sentinelRef:{current:null},removeItem:vi.fn(),retry:vi.fn()});
     const user=userEvent.setup();renderWithIntl(<GenerationHistoryScreen />);

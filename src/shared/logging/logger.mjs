@@ -7,6 +7,11 @@ const fields = new Set([
   "failedCleanup", "attempt", "maxBytes", "actualBytes",
   "sourceId", "executionId", "attemptId", "leaseVersion", "runtimeEpoch",
 ]);
+const gpuCostFields = [
+  "workflowId", "remoteStatus", "batchId", "modalJobId", "modalBatchId", "modalItemId",
+  "comboKey", "comboKeyHash", "gpuCostKey", "gpuRateVersion", "gpuType", "gpuCount",
+  "gpuExecutionSeconds", "gpuRateUsdPerSecond", "gpuCostUsd", "gpuCostStatus",
+];
 const identifier = /^[A-Za-z0-9_$./:-]{1,96}$/;
 const codePattern = /^[A-Z][A-Z0-9_]{1,63}$/;
 const messages = new Set([
@@ -24,11 +29,13 @@ function safeValue(key, value) {
   if (typeof value !== "string") return undefined;
   if (key === "route") return /^\/[A-Za-z0-9_./:[\]-]{0,96}$/.test(value) ? value : "unknown";
   if (key === "method") return /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|UNKNOWN|OTHER)$/.test(value) ? value : "OTHER";
+  if (key === "modalJobId" || key === "modalBatchId" || key === "modalItemId")
+    return /^[A-Za-z0-9_-]{1,160}$/.test(value) ? value : "redacted";
   return identifier.test(value) ? value : "redacted";
 }
-function safeFields(input) {
+function safeFields(input, event) {
   const result = {};
-  for (const key of fields) {
+  for (const key of event === "modal.gpu_cost" ? [...fields, ...gpuCostFields] : fields) {
     const value = safeValue(key, read(input, key));
     if (value !== undefined) result[key] = value;
   }
@@ -97,7 +104,7 @@ export function createLogger(context = () => ({})) {
       const line = JSON.stringify({
         timestamp: new Date().toISOString(), level,
         event: typeof event === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(event) ? event : "unknown",
-        ...safeFields(context()), ...safeFields(input),
+        ...safeFields(context()), ...safeFields(input, event),
         ...(diagnostic ? { errorType: diagnostic.type, error: diagnostic } : {}),
       });
       if (level === "error") console.error(line);

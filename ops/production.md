@@ -221,6 +221,16 @@ Modal 배치 조정 작업은 대표 요청의 공통 큐 작업으로 모델·�
 
 앱과 worker를 교체하기 전에 배치 매체 및 파일 준비 상태를 추가하는 DB 마이그레이션을 적용한다. 기존 배치는 이미지로 읽힌다. 파일 준비 중인 항목은 대기 상태이며, worker가 중단되면 준비 임대가 만료된 뒤 다시 처리한다.
 
+## Modal GPU 추정 비용
+
+생성 이력 또는 생성 결과의 에셋 상세에서 **메타데이터** 탭을 열어 선택한 실행의 추정 USD와 GPU 종류·개수·실행 시간을 확인한다. **계산 근거**에는 기록된 금액, 단가 버전, 원격 작업 또는 배치 항목 ID가 있다. 생성 결과를 다시 받거나 다른 시도를 열었을 때는 화면이 가리키는 요청 ID의 비용을 확인한다.
+
+공유 worker의 JSON 로그에서 `event=modal.gpu_cost`를 조회한다. 단건은 `requestId`와 `modalJobId`, 네이티브 이미지 배치는 `batchId`와 `comboKey` 및 `modalBatchId`·`modalItemId`로 찾는다. 영문·숫자·밑줄·점·하이픈으로 된 96자 이하의 comboKey를 그대로 표시한다. 그 외 키는 원본 UTF-8 바이트의 SHA-256 값이 `comboKeyHash`에 기록된다.
+
+`gpuCostUsd`는 `gpuCount × gpuExecutionSeconds × gpuRateUsdPerSecond`로 추정한다. `estimated`는 계산 가능, `no_gpu`는 원격 응답에서 GPU 개수가 명시적으로 0인 경우다. `usage_unknown`이나 `rate_unknown`의 금액은 null이다. 집계할 때 숫자 금액만 원격 실행의 `gpuCostKey`별로 한 번씩 합산한다. 컨테이너 재시작이 로그 발행과 겹치면 같은 키의 로그를 다시 받을 수 있다.
+
+`gpuRateVersion`은 계산에 적용한 Modal 공개 GPU 요금표 스냅샷이다. `src/server/modal-comfyui/gpu-cost-estimate.ts`에서 지원 SKU·요금과 스냅샷 날짜를 함께 관리한다. 추정값은 컨테이너 초기화·유휴나 크레딧을 포함한 청구액과 다를 수 있다. `modal.gpu_cost.record_failed`와 `modal.gpu_cost.publish_failed`는 비용 기록 및 발행 장애를 나타낸다. [Modal 공개 요금표](https://modal.com/pricing)
+
 ## DLQ 운영
 
 서비스 대기열의4개 자원 카드에서 자리별 분할 점유와 한도·실행·미확정·가용 수를 보고, 모델별 병렬 한도 버튼에서 모델 자리를 확인한다. 병렬 표는 같은 시도의 자원 예약을 한 행으로 묶고 작업명·모델/처리기·실제 서버 ID·시간·상태를 표시한다. 현재/이력 표의 접수는 이번 처리 주기, 시작/실행 경과는 현재 시도 기준이다. 시작 전은 이번 주기 접수부터 최초 실제 실행까지이며 자동 재시도 간격을 합친 총 대기 시간이 아니다. 최초 접수 기준 기간 필터·정렬은 그대로다. 근거가 없으면 —, 외부 종료가 미확정이면 종료 미확인으로 표시한다. 상세 왼쪽의 처리 흐름·결과 요약과 오른쪽 일반 탭의 전체 요청 정보는 동일 현재 요청을 사용한다. 자동 갱신 켜짐/꺼짐은 화면 조회만 제어하며 큐 pause/activate나 실행 정책을 변경하지 않는다.

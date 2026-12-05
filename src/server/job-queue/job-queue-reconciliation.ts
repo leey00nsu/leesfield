@@ -2,6 +2,7 @@ import { modalConfigSchema, modalExecutionLimits } from "@/shared/model-catalog/
 import { prisma } from "@/server/db/prisma";
 import { createModalClient } from "@/server/modal-comfyui/client";
 import type { ModalSubmission } from "@/server/modal-comfyui/job-repository";
+import { recordModalGpuCosts } from "@/server/modal-comfyui/gpu-cost-log";
 import { QueueContractError } from "./contracts";
 import { queueGenerationModel } from "./job-queue-redrive-source";
 
@@ -17,11 +18,15 @@ export async function inspectQueueRemoteEvidence(jobId: string, evidenceRef: str
   const config = modalConfigSchema.parse(submission.execution.config);
   const client = createModalClient(Math.min(config.timeout_ms, 60_000), modalExecutionLimits(config));
   if (client.origin !== submission.execution.origin) throw new QueueContractError("QUEUE_REMOTE_ORIGIN_CHANGED");
-  const response = await client.json("/api/jobs/" + ledger.jobId) as { id?: unknown; status?: unknown };
-  if (response.id !== ledger.jobId || !["completed", "failed", "cancelled"].includes(String(response.status)))
+  const response = await client.json("/api/jobs/" + ledger.jobId) as { id?: unknown; status?: unknown; usage?: unknown };
+  if (response.id !== ledger.jobId || typeof response.status !== "string" || !["completed", "failed", "cancelled"].includes(response.status))
     throw new QueueContractError("QUEUE_REMOTE_STILL_UNCONFIRMED");
   const current = await prisma.modalComfyJob.findUniqueOrThrow({ where: { requestId: source.requestId } });
   if (current.jobId !== ledger.jobId || current.fingerprint !== ledger.fingerprint ||
     JSON.stringify(current.submission) !== JSON.stringify(ledger.submission)) throw new QueueContractError("QUEUE_REMOTE_REFERENCE_CHANGED");
-  return { status: String(response.status), requestId: source.requestId, jobId: ledger.jobId, fingerprint: ledger.fingerprint };
+  await recordModalGpuCosts(client.origin, [{
+    requestId: source.requestId, jobId: ledger.jobId, workflowId: config.workflow_id, modelKey: source.modelKey,
+    status: response.status, usage: response.usage,
+  }]);
+  return { status: response.status, requestId: source.requestId, jobId: ledger.jobId, fingerprint: ledger.fingerprint };
 }

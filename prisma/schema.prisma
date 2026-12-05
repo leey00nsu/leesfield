@@ -117,6 +117,15 @@ model ModalComfyJob {
   updatedAt DateTime @updatedAt
 }
 
+model ModalGpuCostEvent {
+  id          String    @id
+  payload     Json
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt, createdAt, id])
+}
+
 model ImageGenerationBatch {
   id          String            @id
   ownerEmail  String

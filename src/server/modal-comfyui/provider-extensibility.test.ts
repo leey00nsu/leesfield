@@ -15,6 +15,8 @@ import {fileInputsFromAssets,contractInputPorts,normalizeFileInputAssets} from "
 import {findPortDefinition} from "@/shared/generation-graph/node-registry";
 import {resolveContractGenerationCapabilities} from "@/shared/model-catalog/modality";
 
+vi.mock("./gpu-cost-log", () => ({ recordModalGpuCosts: vi.fn(async () => {}) }));
+
 const empty={type:"object",properties:{},required:[],additionalProperties:false};
 const workflow=(properties:Record<string,unknown>={},required:string[]=[])=>({id:"new-unlisted-workflow",name:"New workflow",category:"image",output_media:["image"],input_schema:{...empty,properties,required},advanced_schema:empty});
 const image={type:"string",format:"comfy-input-name","x-media":"image"};

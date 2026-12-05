@@ -12,6 +12,7 @@ import { markQueueWorkTx } from "@/server/job-queue/job-queue-wakeup";
 import { requireOwnedAssetProjects } from "@/server/media-assets/asset-project-placement";
 import { AssetOrganizationNotFoundError } from "@/server/media-assets/media-asset-errors";
 import { createModalBatchClient } from "@/server/modal-comfyui/batch-client";
+import { recordModalGpuCosts } from "@/server/modal-comfyui/gpu-cost-log";
 import { modalBatchConnection, recordModalBatchRateLimit, waitForModalBatchRateLimit } from "@/server/modal-comfyui/batch-throttle";
 import { createModalClient, ModalApiError } from "@/server/modal-comfyui/client";
 import { modalInputUploadBudget } from "@/server/modal-comfyui/input-upload-policy";
@@ -74,7 +75,7 @@ async function persistResponse(dispatchId: string, response: BatchResponse, cont
   return withQueueTransaction(async tx => {
     const { now } = await requireQueueLeaseTx(tx, context.lease);
     const dispatch = await tx.modalImageBatchDispatch.findUniqueOrThrow({
-      where: { id: dispatchId }, include: { attempts: true },
+      where: { id: dispatchId }, include: { attempts: { include: { item: { select: { comboKey: true } } } } },
     });
     if (dispatch.remoteVersion && dispatch.remoteVersion !== response.workflow_version) fail("MODAL_BATCH_VERSION_MISMATCH", false);
     const attempts = new Map(dispatch.attempts.map(attempt => [attempt.requestId, attempt]));
@@ -85,7 +86,6 @@ async function persistResponse(dispatchId: string, response: BatchResponse, cont
     const terminal = !unknown && ["completed", "partial", "failed"].includes(response.status);
     await tx.modalImageBatchDispatch.update({ where: { id: dispatchId }, data: {
       remoteId: response.batch_id, statusPath: response.status_path, remoteVersion: response.workflow_version,
-      ...(terminal ? { endedAt: now } : {}),
     } });
     await tx.queueAttempt.update({ where: { id: context.lease.attemptId }, data: { remoteEvidenceRef: "modal-batch:" + dispatchId } });
     const failedRequestIds: string[] = [];
@@ -114,7 +114,10 @@ async function persistResponse(dispatchId: string, response: BatchResponse, cont
     if (response.status === "in_progress") await tx.imageGeneration.updateMany({
       where: { batchId: dispatchId, status: "pending" }, data: { status: "processing" },
     });
-    return { terminal, unknown };
+    const costItems = response.items.flatMap(item => item.status === "pending" ? [] : [{
+      requestId: item.item_id, status: item.status, usage: item.usage, comboKey: attempts.get(item.item_id)!.item.comboKey,
+    }]);
+    return { terminal, unknown, costItems };
   }, { timeout: 20_000 });
 }
 
@@ -146,6 +149,7 @@ export async function executeModalImageBatch(dispatchId: string, context: QueueE
     fail("MODAL_BATCH_CONNECTION_CHANGED", !dispatch.firstPostAt);
 
   let { remoteId, statusPath, firstPostAt } = dispatch;
+  const observedCosts = new Set<string>();
   let failures = 0;
   while (true) {
     await waitForModalBatchRateLimit(connection.principalHash, context.signal);
@@ -179,12 +183,22 @@ export async function executeModalImageBatch(dispatchId: string, context: QueueE
         });
         response = await client.submit(config.workflow_id, batchPath, dispatch.idempotencyKey, dispatch.body!);
       }
-      const { terminal, unknown } = await persistResponse(dispatchId, response, context);
+      const { terminal, unknown, costItems } = await persistResponse(dispatchId, response, context);
+      await recordModalGpuCosts(connection.origin, costItems.map(item => ({
+        ...item, batchId: dispatch.batchId, modalBatchId: response.batch_id, modalItemId: item.requestId,
+        workflowId: config.workflow_id, modelKey: dispatch.batch.modelKey,
+      })), observedCosts);
       remoteId = response.batch_id;
       statusPath = response.status_path;
       failures = 0;
       if (unknown) fail("QUEUE_REMOTE_STOP_NOT_CONFIRMED", false);
       if (terminal) {
+        // Record the observation before closing the dispatch so a worker loss
+        // during the cost write leaves the terminal response replayable.
+        await withQueueTransaction(async tx => {
+          const { now } = await requireQueueLeaseTx(tx, context.lease);
+          await tx.modalImageBatchDispatch.update({ where: { id: dispatchId }, data: { endedAt: now } });
+        });
         if (response.status === "failed") fail("MODAL_BATCH_FAILED", true);
         return;
       }

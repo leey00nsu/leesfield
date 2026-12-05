@@ -8,6 +8,9 @@ import workflows from "./fixtures/workflows.json";
 import toolWorkflows from "@/server/editing-tools/fixtures/modal-workflows.json";
 import { buildModalToolDraft } from "@/server/editing-tools/modal-provider";
 import { executeModalJob } from "./executor";
+import { recordModalGpuCosts } from "./gpu-cost-log";
+
+vi.mock("./gpu-cost-log", () => ({ recordModalGpuCosts: vi.fn(async () => {}) }));
 
 function repository() {
  let row:ModalJobRecord|null=null;
@@ -34,6 +37,30 @@ function client(status="completed",media="images") {
  } satisfies ModalClient;
 }
 const config=(id="krea2-t2i")=>buildModalModelDraft(workflows.find(w=>w.id===id)).providerConfig;
+describe("Modal generation GPU accounting", () => {
+ it.each(["completed", "failed", "cancelled"])("records usage for a confirmed %s job", async status => {
+  vi.mocked(recordModalGpuCosts).mockClear();
+  const c=client(), normal=c.json.getMockImplementation()!;
+  const usage={gpu_type:"L40S",gpu_count:1,gpu_execution_seconds:3.42};
+  c.json.mockImplementation(async(path,init)=>path==="/api/jobs/job"
+   ? {id:"job",status,usage,executor:"modal-cpu"} : normal(path,init));
+  const generation=executeModalWorkflow(config(),{prompt:"private",model:"krea"},"request",repository(),{client:c});
+  if (status==="completed") await generation;
+  else await expect(generation).rejects.toThrow("MODAL_JOB_"+status.toUpperCase());
+  expect(recordModalGpuCosts).toHaveBeenCalledWith(c.origin, [{
+   requestId:"request",jobId:"job",workflowId:"krea2-t2i",modelKey:"krea",status,usage,
+  }]);
+ });
+ it("records no cost for a mismatched job ID", async () => {
+  vi.mocked(recordModalGpuCosts).mockClear();
+  const c=client(), normal=c.json.getMockImplementation()!;
+  c.json.mockImplementation(async(path,init)=>path==="/api/jobs/job"&&!init?.method
+   ? {id:"another-job",status:"completed",usage:{gpu_count:0}} : normal(path,init));
+  await expect(executeModalWorkflow(config(),{prompt:"x"},"request",repository(),{client:c}))
+   .rejects.toThrow("MODAL_FAILED_CANCEL_UNCONFIRMED");
+  expect(recordModalGpuCosts).not.toHaveBeenCalled();
+ });
+});
 describe("Modal named tool execution",()=>{
  it("keeps names and identities when instrumental precedes vocals",async()=>{
   const c=client(),normal=c.json.getMockImplementation()!;

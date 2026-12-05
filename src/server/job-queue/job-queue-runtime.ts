@@ -9,6 +9,7 @@ import { sweepQueueMaintenance } from "./job-queue-maintenance";
 import { setQueueWakeup } from "./job-queue-wakeup";
 import { dispatchExternalImageBatches } from "@/server/image-generation/external-image-batch-dispatch";
 import { dispatchModalImageBatchCollections } from "@/server/image-generation/external-image-batch-native-collection";
+import { publishPendingModalGpuCosts } from "@/server/modal-comfyui/gpu-cost-log";
 
 export function createSharedQueueRuntime(runner: ReturnType<typeof createQueueRunner>, validate: () => Promise<void>) {
   let initialization: Promise<void> | undefined;
@@ -51,6 +52,7 @@ function runtime() {
     await sweepQueueMaintenance();
     await dispatchExternalImageBatches();
     await dispatchModalImageBatchCollections();
+    await publishPendingModalGpuCosts();
   } }), async () => {
     const state = await prisma.queueRuntime.findUniqueOrThrow({ where: { id: 1 } });
     if (state.epoch < 1 || !["paused", "shared"].includes(state.mode)) throw new Error("QUEUE_RUNTIME_INVALID");

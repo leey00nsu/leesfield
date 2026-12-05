@@ -10,8 +10,9 @@ import { GENERATION_OUTPUT_LIMITS, GENERATION_OUTPUT_MAX_TOTAL_BYTES } from "@/s
 import { createModalClient, ModalApiError, type ModalClient } from "./client";
 import type { ModalJobRepository, ModalSubmission } from "./job-repository";
 import { modalInputUploadBudget } from "./input-upload-policy";
+import { recordModalGpuCosts } from "./gpu-cost-log";
 
-const jobSchema=z.object({id:z.string().regex(/^[a-zA-Z0-9_-]+$/).max(128),status:z.enum(["pending","in_progress","completed","failed","cancelled"]),error:z.string().optional()});
+const jobSchema=z.object({id:z.string().regex(/^[a-zA-Z0-9_-]+$/).max(128),status:z.enum(["pending","in_progress","completed","failed","cancelled"]),error:z.string().optional(),usage:z.unknown().optional()});
 const assetsSchema=z.object({
  job_id:z.string(),
  assets:z.array(z.object({output_key:z.enum(["images","video","gifs","audio","files"]),id:z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),asset_id:z.string().regex(/^[a-zA-Z0-9_-]+$/).optional(),media_type:z.enum(["image","video","audio","text"]).optional(),role:z.enum(["result","preview"]).optional(),output_name:z.string().max(128).optional(),node_id:z.string().max(128).optional()})),
@@ -31,14 +32,14 @@ function stable(value:unknown):unknown {
 }
 type ModalExecutionDependencies={client?:ModalClient;sleep?:(ms:number)=>Promise<void>;now?:()=>number;random?:()=>number;signal?:AbortSignal};
 export async function executeModalWorkflow(
- configInput:unknown,payload:{prompt?:string;dynamicParams?:Record<string,unknown>},requestId:string,
+ configInput:unknown,payload:{prompt?:string;model?:string;dynamicParams?:Record<string,unknown>},requestId:string,
  repository:ModalJobRepository,dependencies:ModalExecutionDependencies={},
 ) {
  const result=await executeModalJob(configInput,payload,requestId,repository,{...dependencies,generationOnly:true});
  return {jobId:result.jobId,outputs:result.outputs.map(({buffer,contentType}):BinaryMediaOutput=>({buffer,contentType}))};
 }
 export async function executeModalJob(
- configInput:unknown,payload:{prompt?:string;dynamicParams?:Record<string,unknown>},requestId:string,
+ configInput:unknown,payload:{prompt?:string;model?:string;dynamicParams?:Record<string,unknown>},requestId:string,
  repository:ModalJobRepository,
  dependencies:ModalExecutionDependencies&{generationOnly?:boolean;outputNames?:readonly string[]}={},
 ) {
@@ -69,6 +70,10 @@ export async function executeModalJob(
  let submitAttempted=false;
  let terminalStatus: ModalApiError["remoteStatus"];
  let submission=record.submission as ModalSubmission|null;
+ const recordCost = (job: z.infer<typeof jobSchema>) => dependencies.generationOnly
+  ? recordModalGpuCosts(client.origin, [{
+    requestId, jobId: job.id, workflowId: config.workflow_id, modelKey: payload.model, status: job.status, usage: job.usage,
+  }]) : Promise.resolve();
  const remaining=()=>{if(dependencies.signal?.aborted)throw new ModalApiError("MODAL_ABORTED");if(now()>=deadline) throw new ModalApiError("MODAL_TIMEOUT");};
  async function retry<T>(fn:()=>Promise<T>):Promise<T> {
   for(let attempt=0;;attempt++) {
@@ -104,9 +109,14 @@ export async function executeModalJob(
    phase="job.poll";
    const job=responseContract(jobSchema,await retry(()=>client.json("/api/jobs/"+jobId)),"STATUS");
    if(job.id!==jobId) throw new ModalApiError("MODAL_JOB_MISMATCH");
-    if(job.status==="completed") {terminalStatus=job.status;break;}
+   if(job.status==="completed") {
+    terminalStatus=job.status;
+    await recordCost(job);
+    break;
+   }
    if(job.status==="failed" || job.status==="cancelled") {
      terminalStatus=job.status;
+    await recordCost(job);
     throw new ModalApiError(job.error==="OUTPUT_SYNC_TIMEOUT"?"MODAL_OUTPUT_SYNC_TIMEOUT":"MODAL_JOB_"+job.status.toUpperCase());
    }
    await sleep(Math.min(2500,Math.max(1,deadline-now())));
@@ -176,6 +186,7 @@ export async function executeModalJob(
      if(status.id!==jobId || (status.status!=="failed" && status.status!=="cancelled" && status.status!=="completed"))
       throw new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED");
      terminalStatus=status.status;
+     await recordCost(status);
    } catch(cancelError) {logSafeError("modal.cancel.failed",cancelError,{requestId,jobId,provider:"modal_comfyui",phase:"job.cancel"});const failure=new ModalApiError("MODAL_FAILED_CANCEL_UNCONFIRMED",false,{cause:error});failure.remoteStopped=false;throw failure;}
   }
    if(error instanceof ModalApiError) {

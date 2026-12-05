@@ -14,6 +14,7 @@ import { requestRemoteStream } from "@/server/http/safe-remote";
 import { historyPromptAuthoring } from "@/server/history/history-prompt-authoring";
 import { historyAuthoringReferences, historyAuthoringOptions } from "@/server/history/history-authoring-references";
 import { getExternalHistoryDetail } from "@/server/history/external-history-detail";
+import { readHistoryGpuCost } from "@/server/history/history-gpu-cost";
 
 export const dynamic = "force-dynamic";
 type Context = {params: Promise<{historyId: string}>};
@@ -43,8 +44,11 @@ async function getObservedHandler(request: Request, context: Context) {
   const result = await ownedRecord(request, context);
   if ("error" in result) return result.error;
   if (new URL(request.url).searchParams.get("view") === "detail") {
+    if (!result.record) return new Response(null, { status: 404 });
     const detail = await getExternalHistoryDetail(result.ownerEmail, (await context.params).historyId, { type: result.type, origin: result.origin });
-    return detail ? jsonWithNoStore(detail) : new Response(null, { status: 404 });
+    if (!detail) return new Response(null, { status: 404 });
+    const gpuCost = "requestId" in result.record ? await readHistoryGpuCost(result.record, result.type) : null;
+    return jsonWithNoStore(gpuCost ? { ...detail, gpuCost } : detail);
   }
   if (new URL(request.url).searchParams.get("view") === "item") {
     const item = await getHistoryRecordItem(result.ownerEmail, (await context.params).historyId, {type:result.type,origin:result.origin});
