@@ -28,7 +28,7 @@ async function getObservedHandler(request: Request) {
       ...(searchParams.has("projectId") ? { projectId: searchParams.get("projectId") } : {}),
       ...(searchParams.has("starred") ? { starred: searchParams.get("starred") } : {}),
       ...(searchParams.has("sort") ? { sort: searchParams.get("sort") } : {}),
-      ...Object.fromEntries(["classification", "managementStatus", "dateFrom", "dateTo", "model"]
+      ...Object.fromEntries(["classification", "managementStatus", "dateFrom", "dateTo", "model", "batchId"]
         .filter(key => searchParams.has(key)).map(key => [key, searchParams.get(key)])),
       ...(searchParams.has("tagIds") ? { tagIds: searchParams.getAll("tagIds") } : {}),
     });

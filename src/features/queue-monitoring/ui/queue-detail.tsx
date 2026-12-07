@@ -19,31 +19,51 @@ import { QueueExecutionSummary, QueueJobFlow, QueueResultSummary } from "./queue
 import { QueueCleanupDetail } from "./queue-cleanup-detail";
 import { QueueActions } from "./queue-actions";
 import { queueDisplayTitle } from "./queue-kind-icon";
+import { QueueBatchItems, QueueBatchOverview, useConsoleBatch } from "./queue-batches";
 
-export function QueueDetail({jobId,entryId,onClose,returnFocus}:{jobId:string|null;entryId:string|null;onClose:()=>void;returnFocus:RefObject<HTMLElement|null>}){
+export function QueueDetail({jobId,batchId,entryId,showAttempts,onClose,onViewJob,returnFocus}:{jobId:string|null;batchId?:string|null;entryId:string|null;showAttempts?:boolean;onClose:()=>void;onViewJob?:(id:string)=>void;returnFocus:RefObject<HTMLElement|null>}){
   const t=useTranslations("queueMonitoring");
   const dialog=useMediaDetailDialog(onClose);
-  return <AppMediaDetailDialog controller={dialog} open={Boolean(jobId)} finalFocus={returnFocus}
-      className="nodrag nopan nowheel grid h-dvh grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden lg:grid-cols-[1fr_25rem] lg:grid-rows-[minmax(0,1fr)]">
+  return <AppMediaDetailDialog controller={dialog} open={Boolean(jobId||batchId)} finalFocus={returnFocus}
+      className={"nodrag nopan nowheel grid h-dvh gap-0 overflow-hidden lg:grid-cols-[1fr_25rem] lg:grid-rows-[minmax(0,1fr)] "+(jobId?"grid-rows-[auto_minmax(0,1fr)]":"grid-rows-[minmax(0,1fr)]")}>
       <AppDialogTitle className="sr-only">{t("detailTitle")}</AppDialogTitle><AppDialogDescription className="sr-only">{t("detailHint")}</AppDialogDescription>
-      {jobId&&<QueueDetailBody key={jobId} jobId={jobId} initialEntry={entryId} onClose={dialog.requestClose}/>}
+      {jobId?<QueueDetailBody key={jobId} jobId={jobId} initialEntry={entryId} showAttempts={showAttempts} onClose={dialog.requestClose} onViewJob={onViewJob}/>:batchId?<BatchDetailBody key={batchId} batchId={batchId} onClose={dialog.requestClose} onViewJob={onViewJob}/>:null}
   </AppMediaDetailDialog>;
 }
 function CopyId({label,value}:{label:string;value:string}){const t=useTranslations("queueMonitoring"),copy=useClipboardCopy();return <div className="min-w-0"><dt className="text-[11px] text-muted-foreground">{label}</dt><dd className="relative mt-1 flex min-h-12 items-center rounded-md border border-border bg-muted/20 py-3 pl-4 pr-12"><code className="min-w-0 break-all text-xs">{value}</code><AppButton type="button" size="icon-sm" variant="ghost" className="absolute top-1/2 right-2 -translate-y-1/2" aria-label={t("copyId",{label})} onClick={()=>void copy(value)}><Copy className="block size-4 shrink-0"/></AppButton></dd></div>;}
 
-function QueueDetailBody({jobId,initialEntry,onClose}:{jobId:string;initialEntry:string|null;onClose:()=>void}){
+function BatchDetailBody({batchId,onClose,onViewJob}:{batchId:string;onClose:()=>void;onViewJob?:(id:string)=>void}){
+  const t=useTranslations("queueMonitoring");
+  const formId=useId();
+  const batch=useConsoleBatch(batchId);
+  return <>
+    <AppMediaDetailBackdrop className="hidden min-h-0 overflow-y-auto p-10 lg:block" aria-label={t("tabs.batches")}>
+      {batch.data&&<div data-app-media-detail-content="" className="mx-auto max-w-3xl"><QueueBatchOverview batch={batch.data}/></div>}
+    </AppMediaDetailBackdrop>
+    <AppMediaDetailRail readOnly formId={formId} onClose={onClose} closeLabel={t("close")} tabsLabel={t("detailTabsLabel")}
+      notice={<>{batch.isPending&&<p role="status">{t("loading")}</p>}
+        {batch.isError&&<ConsoleError error={batch.error} stale={Boolean(batch.data)} retry={()=>void batch.refetch()}/>}</>}
+      tabs={[{value:"general",label:t("detailTabs.general"),content:batch.data?<div className="space-y-4">
+        <div className="lg:hidden"><QueueBatchOverview batch={batch.data}/></div>
+        <QueueBatchItems batch={batch.data} onJob={onViewJob}/>
+      </div>:null}]} value="general" onValueChange={()=>{}}/>
+  </>;
+}
+
+function QueueDetailBody({jobId,initialEntry,showAttempts,onClose,onViewJob}:{jobId:string;initialEntry:string|null;showAttempts?:boolean;onClose:()=>void;onViewJob?:(id:string)=>void}){
   const t=useTranslations("queueMonitoring"), locale=useLocale(), client=useQueryClient();const query=useQueueConsole<ConsoleJobDetail>(`jobs/${jobId}`);
-  const [tab,setTab]=useState("general"),[chosenEntry,setChosenEntry]=useState<string|null>(null);
+  const [tab,setTab]=useState(showAttempts?"attempts":"general"),[chosenEntry,setChosenEntry]=useState<string|null>(null);
   const refresh=()=>Promise.all([client.invalidateQueries({queryKey:queueConsoleKey}),client.invalidateQueries({queryKey:["monitoring","request-detail"]})]);
   const job=query.data,entry=chosenEntry??initialEntry??job?.currentDeadLetter?.id??job?.latestDeadLetter?.id;
   const formId=useId();
   const type=job?.kind==="generate_image"?"image":job?.kind==="generate_video"?"video":job?.kind==="generate_audio"?"audio":null;
-  const result=useMonitoringRequestDetail(type,job?.requestId??null,Boolean(type&&job?.requestId));
+  const batch=useConsoleBatch(job?.batchId??null);
+  const result=useMonitoringRequestDetail(type,job?.requestId??null,Boolean(type&&job?.requestId&&!job.batchId));
   const flow=job&&<QueueJobFlow job={job}/>;
 
   return <>
-    <AppMediaDetailBackdrop className="max-h-[32dvh] min-h-0 overflow-y-auto overscroll-contain p-5 lg:max-h-none lg:p-10" aria-label={t("detailTabs.flow")}>
-      {job?<div data-app-media-detail-content="" className="mx-auto max-w-3xl space-y-8"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><h2 className="break-words text-lg font-semibold">{queueDisplayTitle(job,t("kinds."+job.kind))}</h2><div className="mt-2 flex flex-wrap gap-2"><ConsoleJobStatus job={job}/><span className="text-xs text-muted-foreground">{t("cycle",{cycle:job.cycle})}</span></div></div></div>
+    <AppMediaDetailBackdrop className={"max-h-[32dvh] min-h-0 overflow-y-auto overscroll-contain lg:max-h-none lg:p-10 "+(job?.batchId?"p-0":"p-5")} aria-label={t("detailTabs.flow")}>
+      {job?.batchId?<div data-app-media-detail-content="" className="mx-auto hidden max-w-3xl lg:block">{batch.data&&<QueueBatchOverview batch={batch.data}/>}</div>:job?<div data-app-media-detail-content="" className="mx-auto max-w-3xl space-y-8"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><h2 className="break-words text-lg font-semibold">{queueDisplayTitle(job,t("kinds."+job.kind))}</h2><div className="mt-2 flex flex-wrap gap-2"><ConsoleJobStatus job={job}/><span className="text-xs text-muted-foreground">{t("cycle",{cycle:job.cycle})}</span></div></div></div>
 <QueueExecutionSummary job={job}/><div className="hidden space-y-6 lg:block"><section className="space-y-3"><h3 className="text-sm font-semibold">{t("detailTabs.flow")}</h3>{flow}</section><QueueResultSummary job={job} query={result}/></div></div>:query.isPending?<p role="status">{t("loading")}</p>:null}
     </AppMediaDetailBackdrop>
     <AppMediaDetailRail readOnly formId={formId} onClose={onClose} closeLabel={t("close")} tabsLabel={t("detailTabsLabel")} value={tab} onValueChange={setTab} testId="queue-job-detail-rail"
@@ -54,9 +74,12 @@ function QueueDetailBody({jobId,initialEntry,onClose}:{jobId:string;initialEntry
       <dl className="grid grid-cols-2 gap-4 text-xs"><div><dt className="text-muted-foreground">{t("filters.kind")}</dt><dd className="mt-1">{t("kinds."+job.kind)}</dd></div><div><dt className="text-muted-foreground">{t("filters.origin")}</dt><dd className="mt-1">{t("origins."+job.origin)}</dd></div><div><dt className="text-muted-foreground">{t("filters.model")}</dt><dd className="mt-1 break-all">{job.model??t("noModel")}</dd></div><div><dt className="text-muted-foreground">{t("phase")}</dt><dd className="mt-1">{t.has("phases."+job.phase)?t("phases."+job.phase):t.has("statuses."+job.phase)?t("statuses."+job.phase):t("unknown")}</dd></div></dl>
       {job.editingTool && <p className="text-sm">{editingToolLabels[job.editingTool.capability][locale === "ko" ? "ko" : "en"]}{job.editingTool.key && <code className="ml-2 text-xs">{job.editingTool.key}</code>}</p>}
       {job.reasons.length>0&&<div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">{job.reasons.map(reason=><p key={reason}>{t("reasons."+reason)}</p>)}</div>}
-      <div className="lg:hidden">{flow}</div>
+      {job.batchId?<>{batch.isPending&&<p role="status">{t("loading")}</p>}
+        {batch.isError&&<ConsoleError error={batch.error} stale={Boolean(batch.data)} retry={()=>void batch.refetch()}/>}
+        {batch.data&&<><div className="lg:hidden"><QueueBatchOverview batch={batch.data}/></div><QueueBatchItems batch={batch.data} onJob={id=>id===jobId?setTab("attempts"):onViewJob?.(id)}/></>}
+      </>:<div className="lg:hidden">{flow}</div>}
       <details open className="rounded-lg border border-border p-4"><summary className="cursor-pointer rounded text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">{t("detailedInformation")}</summary><div className="mt-4 space-y-4">
-      <QueueRequestResult job={job} query={result}/>
+      {!job.batchId&&<QueueRequestResult job={job} query={result}/>}
       {job.kind==="storage_cleanup"&&<QueueCleanupDetail cleanup={job.cleanup??null} jobStatus={job.status}/>}
       <dl className="grid gap-4 rounded-lg border border-border p-4"><CopyId label={t("jobId")} value={job.id}/><CopyId label={t("sourceId")} value={job.sourceId}/><CopyId label={t("executionId")} value={job.executionId}/></dl>
       {(job.requestId||job.sourceRequestId)&&<dl className="grid gap-3">{job.sourceRequestId&&<CopyId label={t("sourceRequestId")} value={job.sourceRequestId}/>} {job.requestId&&<CopyId label={t("requestId")} value={job.requestId}/>}</dl>}

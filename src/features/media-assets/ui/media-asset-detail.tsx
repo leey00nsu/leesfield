@@ -21,6 +21,7 @@ import { AppConfirmDialog, AppConfirmDialogContent, AppConfirmDialogHeader, AppC
 
 type DetailProps = ({ asset: MediaAssetDto; assetId?: never } | { assetId: string; asset?: never }) & {
   onClose: () => void; writable?: boolean; allowDelete?: boolean;
+  onViewBatch?: (id: string) => void;
   title?: string;
   autoPlay?: boolean;
   finalFocus?: ComponentProps<typeof AppMediaDetailDialog>["finalFocus"];
@@ -28,7 +29,7 @@ type DetailProps = ({ asset: MediaAssetDto; assetId?: never } | { assetId: strin
   contextualRemove?: { label: string; disabled?: boolean; onRemove: () => void };
 };
 
-export function MediaAssetDetail({ asset: initial, assetId, onClose, writable = true, allowDelete = false, title, autoPlay = false, finalFocus, navigation, contextualRemove }: DetailProps) {
+export function MediaAssetDetail({ asset: initial, assetId, onClose, onViewBatch, writable = true, allowDelete = false, title, autoPlay = false, finalFocus, navigation, contextualRemove }: DetailProps) {
   const t = useTranslations("assets");
   const tActions = useTranslations("history.detailActions");
   const id = assetId ?? initial!.id;
@@ -68,7 +69,7 @@ export function MediaAssetDetail({ asset: initial, assetId, onClose, writable = 
       return (await response.json() as { item: GenerationHistoryItem }).item;
     },
   });
-  const info = useGenerationDetailTabs(request.data ?? null, asset);
+  const info = useGenerationDetailTabs(request.data ?? null, asset, onViewBatch ? id => requestAction(() => onViewBatch(id)) : undefined);
   return <>
       <AppMediaDetailDialog controller={guard} ref={content} finalFocus={finalFocus}
         initialFocus={() => [...(content.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(button => button.getAttribute("aria-label") === t("close")) ?? false}

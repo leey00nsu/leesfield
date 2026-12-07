@@ -10,16 +10,27 @@ vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 vi.mock("@/features/media-assets/api/media-asset-api", async original => ({ ...await original<typeof import("@/features/media-assets/api/media-asset-api")>(), listMediaAssets: vi.fn(), getAssetProjects: vi.fn(), getMediaAsset: vi.fn(), getAssetUsage: vi.fn(), patchAssetMetadata: vi.fn(), uploadMediaAsset: vi.fn(), assetOrganizationRequest: vi.fn() }));
 const asset = (id: string): MediaAssetDto => ({ id, name: "Name " + id, version: 2, projectIds: [], type: "image", origin: "upload", status: "completed", url: "/asset.png", mimeType: "image/png", bytes: "12", width: 100, height: 100, durationMs: null, sourceOperationId: null, createdAt: "2026-10-13T00:00:00Z", updatedAt: "2026-10-13T00:00:00Z" });
 const project = { id: "project", name: "Cafe", parentId: null, description: "", coverAssetId: null, cover: null, version: 1, createdAt: "", updatedAt: "" };
-function setup() {
+function setup(initialBatchId?: string) {
   vi.mocked(listMediaAssets).mockResolvedValue({ items: [asset("one"), asset("two")], nextCursor: null });
   vi.mocked(assetOrganizationRequest).mockResolvedValue({ models: ["past-model"] });
   vi.mocked(getAssetProjects).mockResolvedValue([project]);
   vi.mocked(getMediaAsset).mockImplementation(async id => asset(id));
   vi.mocked(getAssetUsage).mockResolvedValue({ graphIds: [], operationIds: [], generationRequestIds: [], generations: [], provenance: [], projectCoverIds: [], inUse: false });
-  return renderWithIntl(<MediaLibraryScreen />);
+  return renderWithIntl(<MediaLibraryScreen initialBatchId={initialBatchId}/>);
 }
 afterEach(() => vi.clearAllMocks());
 describe("asset library project actions", () => {
+  it("opens a batch deep link and combines it with the selected project", async () => {
+    const id = "b588f853-051e-4aaf-b590-d2351b7dcb65";
+    setup(id);
+    await screen.findByRole("button", { name: "Name one" });
+    expect(listMediaAssets).toHaveBeenLastCalledWith(undefined, null, expect.any(AbortSignal), undefined,
+      expect.objectContaining({ batchId: id, query: "" }));
+    fireEvent.click(screen.getByRole("button", { name: "프로젝트 탐색 열기/닫기" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cafe", hidden: true }));
+    await waitFor(() => expect(listMediaAssets).toHaveBeenLastCalledWith(undefined, null, expect.any(AbortSignal), undefined,
+      expect.objectContaining({ batchId: id, projectId: "project" })));
+  });
   it("clears the common search input and preserves project filters", async () => {
     setup(); await screen.findByRole("button", { name: "Name one" });
     fireEvent.click(screen.getByRole("button", { name: "검색" }));

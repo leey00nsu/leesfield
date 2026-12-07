@@ -15,6 +15,7 @@ import { historyPromptAuthoring } from "@/server/history/history-prompt-authorin
 import { historyAuthoringReferences, historyAuthoringOptions } from "@/server/history/history-authoring-references";
 import { getExternalHistoryDetail } from "@/server/history/external-history-detail";
 import { readHistoryGpuCost } from "@/server/history/history-gpu-cost";
+import { readHistoryBatchRefs } from "@/server/history/history-batches";
 
 export const dynamic = "force-dynamic";
 type Context = {params: Promise<{historyId: string}>};
@@ -47,8 +48,15 @@ async function getObservedHandler(request: Request, context: Context) {
     if (!result.record) return new Response(null, { status: 404 });
     const detail = await getExternalHistoryDetail(result.ownerEmail, (await context.params).historyId, { type: result.type, origin: result.origin });
     if (!detail) return new Response(null, { status: 404 });
-    const gpuCost = "requestId" in result.record ? await readHistoryGpuCost(result.record, result.type) : null;
-    return jsonWithNoStore(gpuCost ? { ...detail, gpuCost } : detail);
+    if (!("requestId" in result.record)) return jsonWithNoStore(detail);
+    const recordId = result.record.requestId;
+    const [gpuCost, refs] = await Promise.all([
+      readHistoryGpuCost(result.record, result.type),
+      result.record.apiKeyId || ("batchId" in result.record && result.record.batchId)
+        ? readHistoryBatchRefs(result.ownerEmail, [{ id: recordId, type: result.type }]) : null,
+    ]);
+    const batch = refs?.get(result.type + ":" + recordId);
+    return jsonWithNoStore({ ...detail, ...(gpuCost ? { gpuCost } : {}), ...(batch ? { batch } : {}) });
   }
   if (new URL(request.url).searchParams.get("view") === "item") {
     const item = await getHistoryRecordItem(result.ownerEmail, (await context.params).historyId, {type:result.type,origin:result.origin});

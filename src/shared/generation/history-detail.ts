@@ -17,3 +17,4 @@ export type HistoryGpuCost = {
   modalJobId: string | null;
   batch: { comboKey: string; modalBatchId: string | null; modalItemId: string } | null;
 };
+export type GenerationBatchRef = { batchId: string; comboKey: string; position: number; total: number; ordinal: number };

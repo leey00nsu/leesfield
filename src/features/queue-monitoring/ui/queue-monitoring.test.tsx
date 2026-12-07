@@ -27,10 +27,10 @@ describe("queue monitoring interactions",()=>{
     expect(screen.getByText("결과 확인 필요")).toBeInTheDocument();
   });
 
-  it("opens current jobs with five sidebar destinations and mounts only the selected console",async()=>{
+  it("opens current jobs with six sidebar destinations and mounts only the selected console",async()=>{
     const {urls}=setupFetch(),user=userEvent.setup();renderWithIntl(<MonitoringDashboardScreen/>);
     expect(await screen.findByText("Example job 1")).toBeInTheDocument();
-    expect(within(screen.getByRole("navigation",{name:"모니터링 탐색",hidden:true})).getAllByRole("button",{hidden:true}).map(item=>item.textContent)).toEqual(["현재 작업","이력 조회","서비스 대기열","재처리 대기열","요청 통계"]);
+    expect(within(screen.getByRole("navigation",{name:"모니터링 탐색",hidden:true})).getAllByRole("button",{hidden:true}).map(item=>item.textContent)).toEqual(["현재 작업","이력 조회","배치","서비스 대기열","재처리 대기열","요청 통계"]);
     expect(screen.getByRole("button",{name:"현재 작업"})).toHaveAttribute("aria-current","page");
     expect(screen.queryByRole("heading",{name:"현재 작업"})).not.toBeInTheDocument();
     expect(urls.every(u=>u.pathname.endsWith("jobs")&&u.searchParams.get("view")==="current"&&!u.searchParams.has("from"))).toBe(true);

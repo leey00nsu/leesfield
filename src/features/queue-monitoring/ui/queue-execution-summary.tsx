@@ -6,6 +6,7 @@ import type { useMonitoringRequestDetail } from "@/features/monitoring-dashboard
 import { VariantImage } from "@/shared/media-assets/variant-image";
 import { AppVideoPlayer } from "@/shared/ui/app-video-player";
 import { AppAudioPlayer } from "@/shared/ui/app-audio-player";
+import { cn } from "@/shared/lib/utils";
 import { ConsoleTime } from "./console-common";
 import { ConsoleAttemptDuration, ConsoleDuration, cycleAdmission, cycleStart, waitingUntil } from "./queue-times";
 
@@ -19,23 +20,42 @@ export function QueueExecutionSummary({job}:{job:ConsoleJobDetail}) {
 }
 
 export function QueueJobFlow({job}:{job:ConsoleJobDetail}) {
-  const t=useTranslations("queueMonitoring"),locale=useLocale();
+  const t=useTranslations("queueMonitoring");
   const first=cycleStart(job);
   const events=[{label:t("admitted"),at:job.createdAt},
     ...(job.cycle>1?[{label:t("redriveAdmitted"),at:cycleAdmission(job)}]:[]),
     ...(first&&first!==job.attempt?.startedAt?[{label:t("cycleFirstStarted"),at:first}]:[]),
     ...(job.attempt?[{label:t("attemptStarted"),at:job.attempt.startedAt}]:[]),
     {label:t("localFinished"),at:job.attempt?.finishedAt??null}];
+  return <QueueTimeline events={events} active={job.status==="active"} notice={job.status==="reconciliation_required"?t("remoteFinishUnknown"):undefined}/>;
+}
+
+export function QueueTimeline({events,active,notice}:{events:{label:string;at:string|null}[];active?:boolean;notice?:string}) {
+  const t=useTranslations("queueMonitoring"),locale=useLocale();
   const latest=events.findLastIndex(event=>Boolean(event.at));
   const time=new Intl.DateTimeFormat(locale,{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
   return <div className="space-y-6 rounded-lg border border-border p-5 sm:p-6">
-    <ol aria-label={t("detailTabs.flow")} className="flex pt-2">{events.map((event,index)=><li key={event.label} aria-current={index===latest&&job.status==="active"?"step":undefined} className="relative min-w-0 flex-1 pt-5 pr-2 text-[11px]">
-      <span aria-hidden="true" className={"absolute top-0 right-0 left-0 border-t-2 "+(events[index+1]?.at?"border-data-accent":"border-dashed border-border")}/>
-      <span aria-hidden="true" className={"absolute -top-1 left-0 size-2.5 rounded-full "+(event.at?"bg-data-accent":"bg-muted-foreground")}/>
-      <p className="break-words font-medium">{event.label}</p><p className="mt-2 text-[10px] text-muted-foreground tabular-nums">{event.at?time.format(new Date(event.at)):index===events.length-1&&job.status==="active"?t("statuses.active"):t("unknownTime")}</p>
-    </li>)}</ol>
+    <ol aria-label={t("detailTabs.flow")} className="mx-1.25 flex pt-2">
+      {events.map((event, index) => {
+        const first = index === 0;
+        const next = events[index + 1];
+        // Half-width end columns align the outer points with the track edges.
+        return <li key={event.label} aria-current={index === latest && active ? "step" : undefined}
+          className={cn("relative min-w-0 pt-5 text-[11px]", first ? "flex-1 text-left" : next ? "flex-[2] text-center" : "flex-1 text-right")}>
+          {next && <span data-timeline-connector="" aria-hidden="true"
+            className={cn("absolute top-0 border-t-2", first ? "left-0 w-[200%]" : "left-1/2 w-full", next.at ? "border-data-accent" : "border-dashed border-border")}/>}
+          <span data-timeline-point="" aria-hidden="true"
+            className={cn("absolute -top-1 size-2.5 -translate-x-1/2 rounded-full",
+              first ? "left-0" : next ? "left-1/2" : "left-full", event.at ? "bg-data-accent" : "bg-muted-foreground")}/>
+          <div className={first ? "pr-1" : next ? "px-1" : "pl-1"}>
+            <p className="break-words font-medium">{event.label}</p>
+            <p className="mt-2 text-[10px] text-muted-foreground tabular-nums">{event.at ? time.format(new Date(event.at)) : !next && active ? t("statuses.active") : t("unknownTime")}</p>
+          </div>
+        </li>;
+      })}
+    </ol>
     <dl className="divide-y divide-border text-xs">{events.map(event=><div key={event.label} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0"><dt>{event.label}</dt><dd className="text-muted-foreground"><ConsoleTime value={event.at}/></dd></div>)}</dl>
-    {job.status==="reconciliation_required"&&<p className="text-xs text-warning-foreground">{t("remoteFinishUnknown")}</p>}
+    {notice&&<p className="text-xs text-warning-foreground">{notice}</p>}
   </div>;
 }
 

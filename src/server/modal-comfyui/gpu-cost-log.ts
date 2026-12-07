@@ -18,13 +18,15 @@ type CostExecution = {
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
+export function modalGpuCostExecutionKey(origin: string, identity: ["job", string] | ["batch", string, string]) {
+  return sha256(JSON.stringify([origin, ...identity]));
+}
+
 export async function recordModalGpuCosts(origin: string, executions: readonly CostExecution[], observed?: Set<string>) {
   if (!executions.length) return;
   const data = executions.map(execution => {
     const batch = "modalBatchId" in execution;
-    const identity = batch ? [origin, "batch", execution.modalBatchId, execution.modalItemId]
-      : [origin, "job", execution.jobId];
-    const gpuCostKey = sha256(JSON.stringify(identity));
+    const gpuCostKey = modalGpuCostExecutionKey(origin, batch ? ["batch", execution.modalBatchId, execution.modalItemId] : ["job", execution.jobId]);
     const estimate = estimateModalGpuCost(execution.usage);
     const comboKeyFields = batch
       ? /^[A-Za-z0-9_.-]{1,96}$/.test(execution.comboKey) ? { comboKey: execution.comboKey }

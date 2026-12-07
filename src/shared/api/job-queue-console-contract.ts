@@ -80,6 +80,7 @@ export type ConsoleCleanup = {
 };
 export type ConsoleJobDetail = ConsoleJob & {
   cleanup?: ConsoleCleanup | null;
+  batchId?: string | null;
   sampledAt: string; counts: { attempts: number; deadLetters: number; actions: number };
   maxAttempts: number; retryDelayMs: number; phase: string; cycleAdmittedAt: string | null; currentDeadLetter: ConsoleDeadLetter | null; latestDeadLetter: ConsoleDeadLetter | null;
 };

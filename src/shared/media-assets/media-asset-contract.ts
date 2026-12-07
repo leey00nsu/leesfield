@@ -78,6 +78,7 @@ export const listMediaAssetsSchema = z
     query: z.string().trim().max(255).optional(),
     folderId: z.union([z.literal("root"), mediaAssetIdSchema]).optional(),
     projectId: z.union([z.literal("root"), mediaAssetIdSchema]).optional(),
+    batchId: z.uuid().optional(),
     starred: z.preprocess((value) => value === "true" ? true : value === "false" ? false : value, z.boolean()).optional(),
     tagIds: z.array(mediaAssetIdSchema).max(100).optional(),
     sort: z.enum(["latest", "oldest", "name"]).optional(),

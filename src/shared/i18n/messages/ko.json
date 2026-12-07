@@ -655,6 +655,23 @@
     }
   },
   "history": {
+    "batch": {
+      "card": "배치 · {position} / {total}",
+      "id": "Leesfield 배치 ID",
+      "itemKey": "배치 항목 키",
+      "positionLabel": "배치 내 순서",
+      "position": "{position} / {total}",
+      "attemptLabel": "시도 번호",
+      "group": "배치로 묶어 보기",
+      "groupTitle": "생성 배치 · {total}건",
+      "matchingRuns": "실행 {count}건",
+      "apply": "적용",
+      "invalidId": "올바른 Leesfield 배치 ID를 입력하세요.",
+      "viewAssets": "이 배치의 에셋 보기",
+      "viewHistory": "같은 배치 보기",
+      "retry": "다시 시도",
+      "loadMore": "배치 실행 더 보기"
+    },
     "transcriptEmpty": "인식된 음성이 없습니다.",
     "title": {
       "leading": "생성",
@@ -2330,7 +2347,67 @@
   "queueMonitoring": {
     "title": "모니터링",
     "description": "서비스 대기열부터 실행과 재처리까지, 작업의 흐름을 확인하세요.",
+    "batch": {
+      "cost": {
+        "heading": "GPU 추정 비용 합계",
+        "subtotal": "확인된 GPU 추정 비용 소계",
+        "coverage": "비용 확인 {measured} / {total} 실행",
+        "pendingCount": "측정 대기 {count}건",
+        "unknownCount": "미확인 {count}건",
+        "pending": "측정 대기",
+        "unknown": "미확인",
+        "not_applicable": "측정 대상 없음",
+        "no_gpu": "$0.00 · GPU 미사용",
+        "usd": "${amount} USD",
+        "smallUsd": "< ${amount} USD",
+        "attempt": "시도 {ordinal} GPU 비용",
+        "reused": "기존 실행 재수집"
+      },
+      "id": "Leesfield 배치 ID",
+      "label": "{media} 배치 · {count}건",
+      "search": "검색",
+      "clearSearch": "초기화",
+      "noBatches": "조건에 맞는 배치가 없습니다.",
+      "items": "배치 항목",
+      "itemSearch": "프롬프트 또는 항목 키",
+      "noItems": "조건에 맞는 항목이 없습니다.",
+      "savedResults": "저장 결과",
+      "totalDuration": "배치 전체 소요",
+      "commonInput": "공통 입력",
+      "receivedAt": "배치 접수",
+      "executionEndedAt": "실행 종료 확인",
+      "resultsFinalizedAt": "결과 확정",
+      "position": "{position}번 항목",
+      "attempt": "실행 시도 {count}",
+      "openJob": "큐 실행 시도 보기",
+      "openRequest": "개별 생성 이력 보기",
+      "media": {
+        "image": "이미지",
+        "video": "영상",
+        "audio": "오디오"
+      },
+      "status": {
+        "waiting": "접수 대기",
+        "queued": "큐 대기",
+        "running": "실행 중",
+        "saving": "결과 저장 중",
+        "completed": "완료",
+        "failed": "실패",
+        "cancelled": "취소",
+        "reconciliation_required": "확인 필요"
+      },
+      "input": {
+        "seed": "시드",
+        "width": "너비",
+        "height": "높이",
+        "steps": "스텝",
+        "imageCount": "이미지 수",
+        "durationSec": "길이(초)",
+        "fps": "프레임률"
+      }
+    },
     "tabs": {
+      "batches": "배치",
       "service": "서비스 대기열",
       "failed": "재처리 대기열",
       "history": "이력 조회",

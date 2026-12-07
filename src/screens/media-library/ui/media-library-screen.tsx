@@ -24,14 +24,16 @@ import { AssetProjectSettings } from "@/features/media-assets/ui/asset-project-s
 import { AssetProjectSelect } from "@/features/media-assets/ui/asset-project-filters";
 import { assetErrorKey } from "@/features/media-assets/lib/asset-ui";
 import type { AssetListFilters } from "@/features/media-assets/api/media-asset-api";
+import { GenerationBatchFilter } from "@/features/generation-history/ui/generation-batch-filter";
 
-export function MediaLibraryScreen() {
+export function MediaLibraryScreen({ initialBatchId }: { initialBatchId?: string } = {}) {
   const tListControls = useTranslations("common.listControls");
   const t = useTranslations("assets");
+  const tBatch = useTranslations("history.batch");
   const [fit, setFit] = useMediaPreviewFit();
   const [type, setType] = useState<MediaType | undefined>();
   const [category, setCategory] = useState<MediaAssetCategory | undefined>();
-  const [filters, setFilters] = useState<AssetListFilters>({ sort: "latest" });
+  const [filters, setFilters] = useState<AssetListFilters>({ sort: "latest", ...(initialBatchId ? { batchId: initialBatchId } : {}) });
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 250);
   const library = useMediaAssets(type, true, category, { ...filters, query });
@@ -46,7 +48,14 @@ export function MediaLibraryScreen() {
   const dragDepth = useRef(0);
   const activeProject = projects.data?.find(project => project.id === filters.projectId);
   const allAssets = useMemo(() => [...new Map(library.data?.pages.flatMap(page => page.items).map(asset => [asset.id, asset]) ?? []).values()], [library.data]);
-  const assets = allAssets.filter(asset => !uploads.uploads.some(upload => upload.asset?.id === asset.id));
+  const visibleUploads = filters.batchId ? [] : uploads.uploads;
+  const assets = allAssets.filter(asset => !visibleUploads.some(upload => upload.asset?.id === asset.id));
+  function applyBatchId(batchId: string | undefined) {
+    setFilters(previous => ({ ...previous, batchId }));
+    const url = new URL(window.location.href);
+    if (batchId) url.searchParams.set("batchId", batchId); else url.searchParams.delete("batchId");
+    window.history.replaceState(null, "", url);
+  }
   const { hasNextPage, isFetching, isError, fetchNextPage } = library;
   useEffect(() => {
     if (!sentinel || !hasNextPage || isFetching || isError || typeof IntersectionObserver === "undefined") return;
@@ -115,6 +124,9 @@ export function MediaLibraryScreen() {
                   </AppFilterToggle>
                 ))}
               </AppFilterGroup>
+            </AppFilterSection>
+            <AppFilterSection label={tBatch("id")}>
+              <GenerationBatchFilter key={filters.batchId ?? "all"} initialId={filters.batchId} onApply={applyBatchId}/>
             </AppFilterSection>
             <AppFilterSection label={tListControls("source")}>
               <AssetProjectSelect
@@ -191,10 +203,11 @@ export function MediaLibraryScreen() {
           Number(Boolean(category)) +
           Number(filters.sort !== "latest") +
           Number(Boolean(filters.classification)) + Number(Boolean(filters.managementStatus)) +
-          Number(Boolean(filters.dateFrom || filters.dateTo)) + Number(Boolean(filters.model))
+          Number(Boolean(filters.dateFrom || filters.dateTo)) + Number(Boolean(filters.model)) + Number(Boolean(filters.batchId))
         }
         searchActive={Boolean(search.trim())}
         filterChips={[
+          ...(filters.batchId ? [{ label: tBatch("id") + " " + filters.batchId, onRemove: () => applyBatchId(undefined) }] : []),
           ...(filters.classification ? [{ label: t("classifications." + filters.classification), onRemove: () => setFilters(previous => ({ ...previous, classification: undefined })) }] : []),
           ...(filters.managementStatus ? [{ label: t("managementStatuses." + filters.managementStatus), onRemove: () => setFilters(previous => ({ ...previous, managementStatus: undefined })) }] : []),
           ...(filters.dateFrom || filters.dateTo ? [{ label: [filters.dateFrom ? formatFilterDate(filters.dateFrom) : "…", filters.dateTo ? formatFilterDate(filters.dateTo, true) : "…"].join(" – "), onRemove: () => setFilters(previous => ({ ...previous, dateFrom: undefined, dateTo: undefined })) }] : []),
@@ -204,6 +217,7 @@ export function MediaLibraryScreen() {
           setType(undefined);
           setCategory(undefined);
           setFilters(previous => ({ projectId: previous.projectId, starred: previous.starred, sort: "latest" }));
+          if (filters.batchId) applyBatchId(undefined);
         }}
       >
         <AppMediaFitControl value={fit} onChange={setFit} />
@@ -213,20 +227,21 @@ export function MediaLibraryScreen() {
         </AppButton>
       </AppFilterToolbar>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {(assets.length > 0 || uploads.uploads.length > 0) && <AppMediaGallery data-testid="asset-library-gallery">
-        {uploads.uploads.map((upload) => upload.asset ? <div key={upload.id} className={cn("relative", appMediaGalleryTileClassName)}><ManagedMediaAssetCard presentation="gallery" fit={fit} className="h-full" asset={upload.asset} onSelect={() => setDetail(upload.asset!)} onError={cardError} />{upload.placementFailed && <div className="absolute inset-x-0 bottom-0 bg-black/90 p-2"><p role="alert" className="mt-2 text-xs text-destructive">{t("placementFailed")}</p><AppButton size="sm" variant="ghost" onClick={() => uploads.remove(upload.id)}>{t("remove")}</AppButton></div>}</div> : <MediaAssetUploadCard key={upload.id} upload={upload} onCancel={() => uploads.cancel(upload.id)} onRetry={() => uploads.retry(upload.id)} onRemove={() => uploads.remove(upload.id)} />)}
+      {(assets.length > 0 || visibleUploads.length > 0) && <AppMediaGallery data-testid="asset-library-gallery">
+        {visibleUploads.map((upload) => upload.asset ? <div key={upload.id} className={cn("relative", appMediaGalleryTileClassName)}><ManagedMediaAssetCard presentation="gallery" fit={fit} className="h-full" asset={upload.asset} onSelect={() => setDetail(upload.asset!)} onError={cardError} />{upload.placementFailed && <div className="absolute inset-x-0 bottom-0 bg-black/90 p-2"><p role="alert" className="mt-2 text-xs text-destructive">{t("placementFailed")}</p><AppButton size="sm" variant="ghost" onClick={() => uploads.remove(upload.id)}>{t("remove")}</AppButton></div>}</div> : <MediaAssetUploadCard key={upload.id} upload={upload} onCancel={() => uploads.cancel(upload.id)} onRetry={() => uploads.retry(upload.id)} onRemove={() => uploads.remove(upload.id)} />)}
         {assets.map((asset) => <ManagedMediaAssetCard key={asset.id} presentation="gallery" fit={fit} className={appMediaGalleryTileClassName} asset={asset} onSelect={() => setDetail(asset)} onError={cardError} />)}
       </AppMediaGallery>}
-      {library.isLoading && !assets.length && !uploads.uploads.length && <AppMediaGalleryLoading label={t("loading")} />}
+      {library.isLoading && !assets.length && !visibleUploads.length && <AppMediaGalleryLoading label={t("loading")} />}
       {library.isFetchingNextPage && <div role="status" aria-label={t("loading")} className="flex h-12 items-center justify-center"><Loader2 aria-hidden="true" className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none" /></div>}
       {library.isError && <div className="py-8 text-center"><p role="alert" className="text-sm">{t("error")}</p><AppButton size="sm" variant="ghost" disabled={library.isFetching} onClick={() => void (library.isFetchNextPageError ? library.fetchNextPage({ cancelRefetch: false }) : library.refetch())}>{t("retry")}</AppButton></div>}
-      {!library.isLoading && !library.isError && !assets.length && !uploads.uploads.length && <AppMediaGalleryEmpty icon={<FolderOpen />} title={t("emptyTitle")} description={query ? t("noSearchResults") : t("empty")}><AppButton size="sm" variant="brand" onClick={() => input.current?.click()}>{t("upload")}</AppButton></AppMediaGalleryEmpty>}
+      {!library.isLoading && !library.isError && !assets.length && !visibleUploads.length && <AppMediaGalleryEmpty icon={<FolderOpen />} title={t("emptyTitle")} description={query || filters.batchId ? t("noSearchResults") : t("empty")}><AppButton size="sm" variant="brand" onClick={() => input.current?.click()}>{t("upload")}</AppButton></AppMediaGalleryEmpty>}
       <div ref={setSentinel} className="h-px" aria-hidden="true" />
     </section>
     {settings && <AssetProjectSettings key={settings.project?.id ?? "new"} {...settings} onClose={() => setSettings(null)} onSaved={saved => {
       if (saved) setFilters(previous => ({ ...previous, projectId: saved.id, starred: undefined }));
       else if (filters.projectId === settings.project?.id) setFilters(previous => ({ ...previous, projectId: undefined }));
     }} />}
-    {detail && <MediaAssetDetail asset={detail} onClose={() => setDetail(null)} allowDelete />}
+    {detail && <MediaAssetDetail asset={detail} onClose={() => setDetail(null)} allowDelete
+      onViewBatch={id => { applyBatchId(id); setDetail(null); }}/>}
   </AppPageShell>;
 }

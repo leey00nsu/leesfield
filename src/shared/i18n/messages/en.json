@@ -655,6 +655,23 @@
     }
   },
   "history": {
+    "batch": {
+      "card": "Batch · {position} / {total}",
+      "id": "Leesfield batch ID",
+      "itemKey": "Batch item key",
+      "positionLabel": "Batch position",
+      "position": "{position} / {total}",
+      "attemptLabel": "Attempt number",
+      "group": "Group by batch",
+      "groupTitle": "Generation batch · {total} items",
+      "matchingRuns": "{count} runs",
+      "apply": "Apply",
+      "invalidId": "Enter a valid Leesfield batch ID.",
+      "viewAssets": "View assets from this batch",
+      "viewHistory": "View this batch",
+      "retry": "Retry",
+      "loadMore": "Show more batch runs"
+    },
     "transcriptEmpty": "No speech was detected.",
     "title": {
       "leading": "Generation",
@@ -2330,7 +2347,67 @@
   "queueMonitoring": {
     "title": "Monitoring",
     "description": "Follow work through the service queue, execution and recovery.",
+    "batch": {
+      "cost": {
+        "heading": "Total estimated GPU cost",
+        "subtotal": "Known estimated GPU cost subtotal",
+        "coverage": "Measured {measured} / {total} executions",
+        "pendingCount": "{count} awaiting measurement",
+        "unknownCount": "{count} unknown",
+        "pending": "Awaiting measurement",
+        "unknown": "Unknown",
+        "not_applicable": "No measurable execution",
+        "no_gpu": "$0.00 · GPU not used",
+        "usd": "${amount} USD",
+        "smallUsd": "< ${amount} USD",
+        "attempt": "Attempt {ordinal} GPU cost",
+        "reused": "Existing result collected again"
+      },
+      "id": "Leesfield batch ID",
+      "label": "{media} batch · {count} items",
+      "search": "Search",
+      "clearSearch": "Clear",
+      "noBatches": "No matching batches.",
+      "items": "Batch items",
+      "itemSearch": "Prompt or item key",
+      "noItems": "No matching items.",
+      "savedResults": "Saved results",
+      "totalDuration": "Total batch duration",
+      "commonInput": "Shared inputs",
+      "receivedAt": "Batch accepted",
+      "executionEndedAt": "Execution ended",
+      "resultsFinalizedAt": "Results finalized",
+      "position": "Item {position}",
+      "attempt": "Attempt {count}",
+      "openJob": "View queue attempts",
+      "openRequest": "View generation history",
+      "media": {
+        "image": "Image",
+        "video": "Video",
+        "audio": "Audio"
+      },
+      "status": {
+        "waiting": "Awaiting admission",
+        "queued": "Queued",
+        "running": "Running",
+        "saving": "Saving results",
+        "completed": "Completed",
+        "failed": "Failed",
+        "cancelled": "Cancelled",
+        "reconciliation_required": "Needs confirmation"
+      },
+      "input": {
+        "seed": "Seed",
+        "width": "Width",
+        "height": "Height",
+        "steps": "Steps",
+        "imageCount": "Image count",
+        "durationSec": "Duration (s)",
+        "fps": "Frame rate"
+      }
+    },
     "tabs": {
+      "batches": "Batches",
       "service": "Service queue",
       "failed": "Recovery queue",
       "history": "Job history",

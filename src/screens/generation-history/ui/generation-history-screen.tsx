@@ -28,6 +28,7 @@ import type {
   GenerationHistoryType,
 } from "@/entities/generation/model/types";
 import { HistoryList } from "@/features/generation-history/ui/history-list";
+import { GenerationBatchFilter } from "@/features/generation-history/ui/generation-batch-filter";
 import { useGenerationHistoryList } from "@/features/generation-history/hook/use-generation-history-list";
 import { AppDialogTitle } from "@/shared/ui/app-dialog";
 import { AppButton } from "@/shared/ui/app-button";
@@ -47,7 +48,7 @@ import { useDebouncedValue } from "@/shared/lib/hooks/use-debounced-value";
 type HistoryStatusFilter =
   "all" | Extract<GenerationHistoryStatus, "completed" | "failed">;
 
-export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: string; type: "image" | "video" | "audio"; origin: "generation" | "edit" } }) {
+export function GenerationHistoryScreen({ historyLink, initialBatchId }: { historyLink?: { id: string; type: "image" | "video" | "audio"; origin: "generation" | "edit" }; initialBatchId?: string }) {
   const tListControls = useTranslations("common.listControls");
   const tHistory = useTranslations("history");
   const tCommonLabels = useTranslations("common.labels");
@@ -61,6 +62,8 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
   const [fit, setFit] = useMediaPreviewFit();
   const [autoplay, setAutoplay] = useState(true);
   const [searchInput, setSearchInput] = useState("");
+  const [batchId, setBatchId] = useState(initialBatchId);
+  const [groupBatches, setGroupBatches] = useState(false);
   const [selectedItem, setSelectedItem] =
     useState<GenerationHistoryItem | null>(null);
   const [dismissedLink, setDismissedLink] = useState<string | null>(null);
@@ -86,10 +89,18 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
       model: model === "all" ? undefined : model,
       status: statusFilter,
       hidden,
+      batchId,
+      groupBatches: !batchId && groupBatches,
     });
 
   const displayItems = items.map((item) => ({ ...item, hidden }));
-  const hasFilteredState = query.length > 0 || model !== "all" || statusFilter !== "all" || hidden;
+  const hasFilteredState = query.length > 0 || model !== "all" || statusFilter !== "all" || hidden || !!batchId;
+  const applyBatchId = (id: string | undefined) => {
+    setBatchId(id);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("batchId", id); else url.searchParams.delete("batchId");
+    window.history.replaceState(null, "", url);
+  };
 
   return (
     <AppPageShell className="relative flex flex-col gap-6">
@@ -98,6 +109,11 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
         <AppFilterToolbar
           filters={
             <>
+              <AppFilterSection label={tHistory("batch.id")}>
+                <GenerationBatchFilter key={batchId ?? "all"} initialId={batchId} onApply={applyBatchId}/>
+                <AppFilterToggle role="checkbox" aria-checked={groupBatches && !batchId} active={groupBatches && !batchId}
+                  disabled={!!batchId} onClick={() => setGroupBatches(value => !value)}>{tHistory("batch.group")}</AppFilterToggle>
+              </AppFilterSection>
               <AppFilterSection label={tListControls("type")}>
                 <AppSortSelect value={type} onValueChange={value=>{setType(value as GenerationHistoryType);setModel("all");}} ariaLabel={tListControls("type")} className="w-full" options={["all","image","video","audio","text","assistant"].map(value=>({value,label:value==="all"?tCommonLabels("all"):tHistory("types."+value)}))}/>
               </AppFilterSection>
@@ -205,13 +221,13 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
             />
           }
           searchActive={Boolean(searchInput.trim())}
-          filterChips={[...(type !== "all" ? [{label: tHistory("types." + type), onRemove: () => setType("all")}] : []), ...(statusFilter !== "all" ? [{label: tHistory("statuses." + statusFilter), onRemove: () => setStatusFilter("all")}] : []), ...(model !== "all" ? [{label: catalog.items.find(item => item.key === model)?.label ?? model, onRemove: () => setModel("all")}] : []), ...(hidden ? [{label: tHistory("visibility.hidden"), onRemove: () => setHidden(false)}] : []), ...(sort !== "date_desc" ? [{label: tCommonLabels("dateAsc"), onRemove: () => setSort("date_desc")}] : [])]}
+          filterChips={[...(batchId ? [{label: tHistory("batch.id") + " " + batchId, onRemove: () => applyBatchId(undefined)}] : []), ...(!batchId && groupBatches ? [{label: tHistory("batch.group"), onRemove: () => setGroupBatches(false)}] : []), ...(type !== "all" ? [{label: tHistory("types." + type), onRemove: () => setType("all")}] : []), ...(statusFilter !== "all" ? [{label: tHistory("statuses." + statusFilter), onRemove: () => setStatusFilter("all")}] : []), ...(model !== "all" ? [{label: catalog.items.find(item => item.key === model)?.label ?? model, onRemove: () => setModel("all")}] : []), ...(hidden ? [{label: tHistory("visibility.hidden"), onRemove: () => setHidden(false)}] : []), ...(sort !== "date_desc" ? [{label: tCommonLabels("dateAsc"), onRemove: () => setSort("date_desc")}] : [])]}
           filterCount={
             Number(type !== "all") +
             Number(statusFilter !== "all") +
             Number(model !== "all") +
             Number(hidden) +
-            Number(sort !== "date_desc")
+            Number(sort !== "date_desc") + Number(!!batchId || groupBatches)
           }
           onResetFilters={() => {
             setType("all");
@@ -220,6 +236,8 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
             setHidden(false);
             setSort("date_desc");
             setSelectedItem(null);
+            applyBatchId(undefined);
+            setGroupBatches(false);
           }}
         ><AppMediaFitControl value={fit} onChange={setFit} /></AppFilterToolbar>
       </section>
@@ -233,6 +251,7 @@ export function GenerationHistoryScreen({ historyLink }: { historyLink?: { id: s
         ) : (
           <HistoryList autoplay={autoplay} fit={fit}
             items={displayItems}
+            groupFilters={{ model: model === "all" ? undefined : model, prompt: query, status: statusFilter, sort, hidden }}
             isLoading={isLoading && items.length === 0}
             onDeleteItem={removeItem}
             onSelectItem={setSelectedItem}

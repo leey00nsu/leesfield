@@ -9,7 +9,7 @@ import type {
 import type { AssetOrganizationDto, AssetUsageDto, UpdateAssetMetadataInput, BatchAssetMetadataInput } from "@/shared/media-assets/asset-organization-contract";
 import type { AssetProjectDto } from "@/shared/media-assets/asset-project-contract";
 
-export type AssetListFilters = Pick<ListMediaAssetsInput, "query" | "folderId" | "projectId" | "starred" | "tagIds" | "sort" | "classification" | "managementStatus" | "dateFrom" | "dateTo" | "model">;
+export type AssetListFilters = Pick<ListMediaAssetsInput, "query" | "folderId" | "projectId" | "batchId" | "starred" | "tagIds" | "sort" | "classification" | "managementStatus" | "dateFrom" | "dateTo" | "model">;
 
 import { parseMediaError as parseError } from "@/shared/api/media-upload";
 export { MediaAssetApiError } from "@/shared/api/media-upload";
@@ -24,7 +24,7 @@ export async function listMediaAssets(
   const params = new URLSearchParams({ limit: "24" });
   if (type) { params.delete("limit"); params.set("type", type); params.set("limit", "24"); }
   if (category) params.set("category", category);
-  for (const key of ["query", "folderId", "projectId", "starred", "sort", "classification", "managementStatus", "dateFrom", "dateTo", "model"] as const) {
+  for (const key of ["query", "folderId", "projectId", "batchId", "starred", "sort", "classification", "managementStatus", "dateFrom", "dateTo", "model"] as const) {
     if (filters?.[key] !== undefined) params.set(key, String(filters[key]));
   }
   for (const id of filters?.tagIds ?? []) params.append("tagIds", id);

@@ -54,6 +54,22 @@ afterEach(() => {
 });
 
 describe("HistoryList", () => {
+  it("loads a collapsed batch's runs on expansion with the parent filters", async () => {
+    const id = "b588f853-051e-4aaf-b590-d2351b7dcb65";
+    const row = { id: "one", type: "image" as const, status: "completed" as const, prompt: "Foodle cat",
+      model: "foodle", createdAt: "2026-12-07T00:00:00Z", resultUrl: null, thumbnailUrl: null, errorMessage: null };
+    const requests = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      items: [{ ...row, batch: { batchId: id, comboKey: "one", position: 0, total: 220, ordinal: 1 } }],
+      total: 1, nextCursor: null,
+    }));
+    renderWithIntl(<HistoryList items={[{ ...row, id: "batch:" + id, batchGroup: { id, matchingRuns: 1, total: 220 } }]}
+      groupFilters={{ sort: "date_asc", prompt: "cat", status: "completed" }} onSelectItem={vi.fn()}/>);
+    expect(requests).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("생성 배치 · 220건"));
+    expect(await screen.findByText("배치 · 1 / 220")).toBeInTheDocument();
+    const url = new URL(String(requests.mock.calls[0]?.[0]), location.origin);
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ batchId: id, sort: "date_asc", prompt: "cat", status: "completed" });
+  });
   it("renders every result in one uniform grid tile", () => {
     mockMatchMedia({ isMdUp: true, isXlUp: false });
 

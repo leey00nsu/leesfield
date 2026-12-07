@@ -6,10 +6,12 @@ import type { ExternalHistorySelector } from "@/shared/api/platform-contract";
 import { generationOutputUrl, generationOutputAssetSelect } from "../generation-output-availability";
 import { imageUrlsFor, parseImageVariants } from "@/shared/media-assets/image-variants";
 import type { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { readHistoryBatchPage, readHistoryBatchRefs } from "../history-batches";
 
 import type { GenerationHistoryItem } from "@/entities/generation/model/types";
 import { prisma } from "@/server/db/prisma";
-import { compareHistory, cursorWhere, decodeHistoryCursor, encodeHistoryCursor } from "../lib/history-cursor";
+import { compareHistory, cursorWhere, decodeHistoryCursor, encodeHistoryCursor, InvalidHistoryCursor } from "../lib/history-cursor";
 import { readHistoryMetadata } from "../lib/history-metadata";
 import {
   buildAudioWhere,
@@ -285,14 +287,18 @@ function operationWhere(query: HistoryQuery, ownerEmail: string): Prisma.MediaOp
 export async function getHistory(
   searchParams: URLSearchParams,
   ownerEmail: string,
-  options: {includeAssistant?:boolean; includeTools?:boolean} = {},
+  options: {includeAssistant?:boolean; includeTools?:boolean; includeBatches?:boolean} = {},
 ): Promise<HistoryResponse> {
   const query = parseHistoryQuery(searchParams);
   const includeAssistant=options.includeAssistant===true;
   const mediaType=query.type==="assistant"||query.type==="text"?null:query.type;
   const status = searchParams.get("status") ?? "all";
   const validStatus = ["pending", "processing", "uploading", "completed", "failed", "cancelled"].includes(status) ? status : "all";
-  const scope = JSON.stringify([query.type, query.query, query.sort, validStatus, query.hidden ?? false, ...(includeAssistant?["assistant-enabled"]:[]), ...(query.model || query.prompt ? [query.model ?? "", query.prompt ?? ""] : [])]);
+  const requestedBatch = options.includeBatches ? searchParams.get("batchId") : null;
+  if (requestedBatch !== null && !z.uuid().safeParse(requestedBatch).success) throw new InvalidHistoryCursor("INVALID_BATCH_ID");
+  const batchId = requestedBatch?.toLowerCase();
+  const group = options.includeBatches === true && !batchId && searchParams.get("groupBatches") === "true";
+  const scope = JSON.stringify([query.type, query.query, query.sort, validStatus, query.hidden ?? false, ...(includeAssistant?["assistant-enabled"]:[]), ...(query.model || query.prompt ? [query.model ?? "", query.prompt ?? ""] : []), ...(batchId || group ? [ownerEmail, batchId ?? "", group] : [])]);
   const cursor = decodeHistoryCursor(searchParams.get("cursor"), scope);
   const pageOffset = cursor ? 0 : query.offset;
   const take = query.limit + pageOffset + 1;
@@ -300,11 +306,13 @@ export async function getHistory(
   const asc = query.sort === "date_asc";
   const orderBy = { createdAt: query.sort === "date_asc" ? "asc" : "desc" } as const;
   const graphNode = { select: { graphId: true } } as const;
+  const batchPage = batchId || group ? await readHistoryBatchPage(ownerEmail, query, validStatus, cursor, take, { batchId, group }) : null;
 
   const imagePromise = query.type === "all" || query.type === "image"
     ? Promise.all([
         prisma.imageGeneration.findMany({
-          where: { ownerEmail, ...filter, AND: [buildImageWhere(query), cursorWhere(cursor, 0, "requestId", asc)] }, orderBy: [orderBy, { requestId: asc ? "asc" : "desc" }], take,
+          where: { ownerEmail, ...filter, AND: [buildImageWhere(query), cursorWhere(cursor, 0, "requestId", asc)],
+            ...(batchPage ? { requestId: { in: batchPage.recordIds.image } } : {}) }, orderBy: [orderBy, { requestId: asc ? "asc" : "desc" }], take,
           select: {
             requestId: true, status: true, prompt: true, modelKey: true, historyMetadata: true,
             graphNodeId: true, graphNode, finishedAt: true, progress: true, errorMessage: true,
@@ -312,7 +320,7 @@ export async function getHistory(
             images: { orderBy: { createdAt: "asc" }, take: 1, select: { assetId: true, url: true, asset: { select: generationOutputAssetSelect } } },
           },
         }),
-        query.includeTotal
+        query.includeTotal && !batchPage
           ? prisma.imageGeneration.count({ where: { ownerEmail, ...filter, ...buildImageWhere(query) } })
           : Promise.resolve(0),
       ])
@@ -320,7 +328,8 @@ export async function getHistory(
   const videoPromise = query.type === "all" || query.type === "video"
     ? Promise.all([
         prisma.videoGeneration.findMany({
-          where: { ownerEmail, ...filter, AND: [buildVideoWhere(query), cursorWhere(cursor, 1, "requestId", asc)] }, orderBy: [orderBy, { requestId: asc ? "asc" : "desc" }], take,
+          where: { ownerEmail, ...filter, AND: [buildVideoWhere(query), cursorWhere(cursor, 1, "requestId", asc)],
+            ...(batchPage ? { requestId: { in: batchPage.recordIds.video } } : {}) }, orderBy: [orderBy, { requestId: asc ? "asc" : "desc" }], take,
           select: {
             requestId: true, status: true, prompt: true, modelKey: true, historyMetadata: true,
             graphNodeId: true, graphNode, finishedAt: true, progress: true, errorMessage: true,
@@ -328,7 +337,7 @@ export async function getHistory(
             videos: { orderBy: { createdAt: "asc" }, take: 1, select: { assetId: true, url: true, asset: { select: generationOutputAssetSelect } } },
           },
         }),
-        query.includeTotal
+        query.includeTotal && !batchPage
           ? prisma.videoGeneration.count({ where: { ownerEmail, ...filter, ...buildVideoWhere(query) } })
           : Promise.resolve(0),
       ])
@@ -336,7 +345,8 @@ export async function getHistory(
   const audioPromise = query.type === "all" || query.type === "audio"
     ? Promise.all([
         prisma.audioGeneration.findMany({
-          where: { ownerEmail, ...filter, AND: [buildAudioWhere(query), cursorWhere(cursor, 2, "requestId", asc)] }, orderBy: [orderBy, { requestId: asc ? "asc" : "desc" }], take,
+          where: { ownerEmail, ...filter, AND: [buildAudioWhere(query), cursorWhere(cursor, 2, "requestId", asc)],
+            ...(batchPage ? { requestId: { in: batchPage.recordIds.audio } } : {}) }, orderBy: [orderBy, { requestId: asc ? "asc" : "desc" }], take,
           select: {
             requestId: true, status: true, prompt: true, modelKey: true, historyMetadata: true,
             graphNodeId: true, graphNode, finishedAt: true, progress: true, errorMessage: true,
@@ -344,13 +354,13 @@ export async function getHistory(
             audios: { orderBy: { createdAt: "asc" }, take: 1, select: { assetId: true, url: true, asset: { select: generationOutputAssetSelect } } },
           },
         }),
-        query.includeTotal
+        query.includeTotal && !batchPage
           ? prisma.audioGeneration.count({ where: { ownerEmail, ...filter, ...buildAudioWhere(query) } })
           : Promise.resolve(0),
       ])
     : emptyPage;
   const editWhere = { ...operationWhere(query, ownerEmail), ...(validStatus !== "all" && validStatus !== "completed" ? { id: { in: [] as string[] } } : {}) };
-  const operationPromise = mediaType===null?emptyPage:Promise.all([
+  const operationPromise = mediaType===null||batchId?emptyPage:Promise.all([
     prisma.mediaOperation.findMany({
       where: { ...editWhere, AND: [cursorWhere(cursor, 3, "id", asc)] }, orderBy: [orderBy, { id: asc ? "asc" : "desc" }], take,
       select: {
@@ -370,13 +380,13 @@ export async function getHistory(
   ]);
 
   const textWhere = { ...toolTextHistoryWhere(query, ownerEmail), ...(validStatus === "all" ? {} : { status: validStatus as Prisma.MediaOperationWhereInput["status"] }) };
-  const textPromise = options.includeTools && (query.type === "all" || query.type === "text") ? Promise.all([
+  const textPromise = !batchId && options.includeTools && (query.type === "all" || query.type === "text") ? Promise.all([
     prisma.mediaOperation.findMany({ where: { ...textWhere, AND: [cursorWhere(cursor, 3, "id", asc)] }, orderBy: [orderBy, { id: asc ? "asc" : "desc" }], take, select: toolTextHistorySelect }),
     query.includeTotal ? prisma.mediaOperation.count({ where: textWhere }) : Promise.resolve(0),
   ]) : emptyPage;
   const [texts, textTotal] = await textPromise;
   const assistantWhere={...assistantHistoryWhere(query,ownerEmail),...(validStatus==="all"?{}:{status:validStatus as Prisma.AssistantExecutionWhereInput["status"]})};
-  const assistantPromise=includeAssistant&&(query.type==="all"||query.type==="assistant")&&!query.hidden&&validStatus!=="uploading"?Promise.all([
+  const assistantPromise=!batchId&&includeAssistant&&(query.type==="all"||query.type==="assistant")&&!query.hidden&&validStatus!=="uploading"?Promise.all([
     prisma.assistantExecution.findMany({where:{...assistantWhere,AND:[cursorWhere(cursor,4,"id",asc)]},orderBy:[orderBy,{id:asc?"asc":"desc"}],take,select:assistantHistorySelect}),
     query.includeTotal?prisma.assistantExecution.count({where:assistantWhere}):Promise.resolve(0),
   ]):emptyPage;
@@ -443,14 +453,24 @@ export async function getHistory(
     ...operationItems,
     ...assistants.map(row=>projectAssistantHistory(row)),
     ...texts.map(row => projectToolTextHistory(row)),
+    ...(batchPage?.groups ?? []),
   ].sort((a, b) => compareHistory(a, b, asc));
   const page = items.slice(pageOffset, pageOffset + query.limit);
+  if (options.includeBatches) {
+    const refs = await readHistoryBatchRefs(ownerEmail, page.flatMap(item =>
+      !item.batchGroup && item.origin !== "edit" && item.type !== "assistant" && item.type !== "text"
+        ? [{ id: item.id, type: item.type }] : []));
+    for (const item of page) {
+      const batch = refs.get(item.type + ":" + item.id);
+      if (batch) item.batch = batch;
+    }
+  }
 
   return {
     items: page,
     nextCursor: items.length > pageOffset + query.limit && page.length ? encodeHistoryCursor(page[page.length - 1], scope) : null,
     total: query.includeTotal
-      ? imageTotal + videoTotal + audioTotal + operationTotal + assistantTotal + textTotal
+      ? (batchPage?.total ?? imageTotal + videoTotal + audioTotal) + operationTotal + assistantTotal + textTotal
       : null,
     limit: query.limit,
     offset: pageOffset,

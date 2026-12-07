@@ -10,13 +10,15 @@ export interface UseGenerationHistoryListOptions {
   query: string;
   model?: string;
   prompt?: string;
+  batchId?: string;
+  groupBatches?: boolean;
   hidden?: boolean;
   status?: string;
   limit?: number;
 }
-export function useGenerationHistoryList({ type, sort, query, model, prompt, hidden = false, status = "all", limit = 24 }: UseGenerationHistoryListOptions) {
+export function useGenerationHistoryList({ type, sort, query, model, prompt, batchId, groupBatches, hidden = false, status = "all", limit = 24 }: UseGenerationHistoryListOptions) {
   const client = useQueryClient();
-  const result = useHistoryQuery({ type, sort, query, model, prompt, hidden, status, limit });
+  const result = useHistoryQuery({ type, sort, query, model, prompt, batchId, groupBatches, hidden, status, limit });
   const { data, refetch, fetchNextPage, isFetching, hasNextPage, error } = result;
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const lastStatus = useRef<string | null>(null);
@@ -27,7 +29,7 @@ export function useGenerationHistoryList({ type, sort, query, model, prompt, hid
     if (seen.has(key)) return false;
     seen.add(key); return true;
   });
-  useEffect(() => { lastStatus.current = null; }, [type, query, model, prompt, hidden, sort, status]);
+  useEffect(() => { lastStatus.current = null; }, [type, query, model, prompt, batchId, groupBatches, hidden, sort, status]);
   useEffect(() => {
     if (!statusData) return;
     const token = JSON.stringify([statusData.activeCount, statusData.latestUpdatedAt]);

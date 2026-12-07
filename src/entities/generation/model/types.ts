@@ -1,4 +1,5 @@
 import type { ImageVariants } from "@/shared/media-assets/image-variants";
+import type { GenerationBatchRef } from "@/shared/generation/history-detail";
 export type GenerationHistoryType = "image" | "video" | "audio" | "text" | "assistant" | "all";
 export type GenerationHistorySort = "date_desc" | "date_asc";
 export type GenerationHistoryStatus =
@@ -10,6 +11,8 @@ export type GenerationHistoryStatus =
   | "cancelled";
 
 export interface GenerationHistoryItem {
+  batch?: GenerationBatchRef;
+  batchGroup?: { id: string; matchingRuns: number; total: number };
   assistantSettings?: { outputMode: "text" | "list" | null };
   hidden?: boolean;
   outputText?: string | null;

@@ -158,6 +158,7 @@ model ExternalImageBatch {
 
   @@unique([ownerEmail, apiKeyId, idempotencyHash])
   @@index([nextDispatchAt, id])
+  @@index([createdAt, id])
 }
 
 model ExternalImageBatchItem {
@@ -200,6 +201,7 @@ model ExternalImageBatchAttempt {
 
   @@unique([itemId, ordinal])
   @@index([state, itemId])
+  @@index([collectRequestId])
   @@index([modalDispatchId])
   @@index([modalCollectAt, id])
 }

@@ -21,6 +21,7 @@ import { useCinemaHistory } from "@/shared/cinema/use-cinema-history";
 import { CinemaHistoryDetails } from "@/shared/ui/cinema/cinema-history-details";
 import { AppPromptMessage } from "@/shared/ui/app-prompt-message";
 import { AppButton } from "@/shared/ui/app-button";
+import Link from "next/link";
 import { AppDetailSection } from "@/shared/ui/app-detail-rail";
 import { AppExpandableText } from "@/shared/ui/app-expandable-text";
 import { useClipboardCopy } from "@/shared/ui/use-clipboard-copy";
@@ -92,7 +93,7 @@ function hydrateHistoryItem(
   };
 }
 
-export function useGenerationDetailTabs(record: GenerationHistoryItem | null, output?: MediaAssetDto) {
+export function useGenerationDetailTabs(record: GenerationHistoryItem | null, output?: MediaAssetDto, onViewAssetBatch?: (id: string) => void) {
   const emptyLabel = useTranslations("assets")("noGenerationInfo");
   const item: GenerationHistoryItem = record ?? {id:"",type:"image",status:"completed",prompt:"",model:null,createdAt:new Date(0).toISOString(),resultUrl:null,thumbnailUrl:null,errorMessage:null};
   const isText = item.type === "assistant" || item.type === "text";
@@ -117,6 +118,7 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
   const hydrated = hydrateHistoryItem(item, detail);
   const hydratedItem = output ? { ...hydrated, assetId: output.id, resultUrl: output.url, thumbnailUrl: output.url, imageVariants: output.imageVariants } : hydrated;
   const gpuCost = !isText && item.origin !== "edit" ? detail?.gpuCost : undefined;
+  const batch = !isText && item.origin !== "edit" ? detail?.batch ?? item.batch : undefined;
   const previewUrl = hydratedItem.resultUrl ?? hydratedItem.thumbnailUrl;
   const dateFormatter = new Intl.DateTimeFormat(locale, {
     month: "short",
@@ -208,7 +210,7 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
   const gpuRows = gpuCost ? [
     { label: tHistory("detail.gpuEstimatedCost"), value: gpuCostAmount(gpuCost, locale, tHistory) },
     ...(gpuUsageText ? [{ label: tHistory("detail.gpuUsage"), value: gpuUsageText }] : []),
-    ...(gpuCost.batch ? [{ label: tHistory("detail.gpuBatchCombo"), value: gpuCost.batch.comboKey }] : []),
+    ...(!batch && gpuCost.batch ? [{ label: tHistory("detail.gpuBatchCombo"), value: gpuCost.batch.comboKey }] : []),
   ] : [];
   const calculationRows = gpuCost ? [
     ...(gpuCost.usd !== null ? [{ label: tHistory("detail.gpuStoredCost"), value: tHistory("detail.gpuCostUsd", { amount: String(gpuCost.usd) }) }] : []),
@@ -354,6 +356,19 @@ export function useGenerationDetailTabs(record: GenerationHistoryItem | null, ou
 
   const metadataTab = (
     <AppDetailSection className="space-y-4 p-4">
+      {batch && <div className="space-y-3">
+        {renderRows([
+          { label: tHistory("batch.id"), value: batch.batchId },
+          { label: tHistory("batch.itemKey"), value: batch.comboKey },
+          { label: tHistory("batch.positionLabel"), value: tHistory("batch.position", { position: batch.position + 1, total: batch.total }) },
+          { label: tHistory("batch.attemptLabel"), value: String(batch.ordinal) },
+        ])}
+        {output && onViewAssetBatch
+          ? <AppButton variant="surface" size="sm" type="button" onClick={() => onViewAssetBatch(batch.batchId)}>{tHistory("batch.viewAssets")}</AppButton>
+          : <AppButton variant="surface" size="sm" asChild><Link href={(output ? "/assets" : "/history") + "?batchId=" + encodeURIComponent(batch.batchId)}>
+          {tHistory(output ? "batch.viewAssets" : "batch.viewHistory")}
+        </Link></AppButton>}
+      </div>}
       {gpuRows.length > 0 && renderRows(gpuRows)}
       {calculationRows.length > 0 && (
         <details className="border-t border-white/10 pt-3 text-sm">

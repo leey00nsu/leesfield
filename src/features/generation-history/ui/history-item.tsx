@@ -161,6 +161,7 @@ export function HistoryItem({
         <div data-media-preview-overlay="" className="pointer-events-none absolute inset-x-0 bottom-0 flex min-w-0 flex-col gap-1 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-3 pt-12 pb-3 text-white">
           <span title={item.model ?? undefined} className="block truncate text-sm font-medium">{item.model || tHistory("states.unknownModel")}</span>
           <span className="text-[10px] text-white/65">{formattedDate}</span>
+          {item.batch && <span className="text-[10px] text-white/80">{tHistory("batch.card", { position: item.batch.position + 1, total: item.batch.total })}</span>}
         </div>
 
         {onSelect ? (

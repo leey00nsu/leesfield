@@ -1,5 +1,6 @@
 import { cycleAdmissions } from "./job-queue-console-timing";
 import { getConsoleCleanup } from "./job-queue-console-cleanup";
+import { findConsoleJobBatch } from "./job-queue-console-batches";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { consoleChildQuerySchema, consoleFailedQuerySchema, type ConsoleAction, type ConsoleAttempt, type ConsoleDeadLetter, type ConsoleFailedJob,
@@ -48,11 +49,12 @@ export function getConsoleJob(id: string): Promise<ConsoleJobDetail> {
     await requireJob(tx,id);
     const [job] = await hydrateConsoleJobs(tx,[id],sampledAt);
     const policy = await tx.queueJob.findUniqueOrThrow({ where: { id }, select: { maxAttempts: true, retryDelayMs: true,
-      _count: { select: { attempts: true, deadLetters: true } } } });
+      snapshotRef: true, _count: { select: { attempts: true, deadLetters: true } } } });
     const [audit] = await tx.$queryRaw<{ count: number }[]>(Prisma.sql`SELECT count(*)::int AS count FROM "QueueAdminAction" a WHERE ${consoleActionMatch(id)}`);
     const current = await tx.queueDeadLetter.findFirst({ where: { jobId: id, state: "open" }, orderBy: [{ createdAt: "desc" },{ id: "desc" }], select: consoleDeadLetterSelect });
     const latest = await tx.queueDeadLetter.findFirst({ where: { jobId:id }, orderBy:[{createdAt:"desc"},{id:"desc"}],select:consoleDeadLetterSelect });
-    return { ...job, cleanup:job.kind==="storage_cleanup"?await getConsoleCleanup(tx,job.executionId):null, sampledAt: sampledAt.toISOString(), counts: { attempts: policy._count.attempts, deadLetters: policy._count.deadLetters, actions: audit.count },
+    const batchId = await findConsoleJobBatch(tx, { ...job, snapshotRef: policy.snapshotRef });
+    return { ...job, batchId, cleanup:job.kind==="storage_cleanup"?await getConsoleCleanup(tx,job.executionId):null, sampledAt: sampledAt.toISOString(), counts: { attempts: policy._count.attempts, deadLetters: policy._count.deadLetters, actions: audit.count },
       maxAttempts: policy.maxAttempts, retryDelayMs: policy.retryDelayMs,
       phase: job.sourceStatus === "uploading" ? "saving_results" : job.attempt?.phase ?? (job.status === "ready" || job.status === "retry_wait" ? "admitted" : job.status),
       cycleAdmittedAt: job.cycleAdmittedAt ?? null,

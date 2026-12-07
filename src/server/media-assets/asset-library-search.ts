@@ -4,9 +4,10 @@ import { prisma } from "@/server/db/prisma";
 import type { ListMediaAssetsInput } from "@/shared/media-assets/media-asset-contract";
 import { getMediaAssetName } from "@/shared/media-assets/media-asset-name";
 import { MediaAssetInputError } from "./media-asset-errors";
+import { batchIdsForOwner } from "@/server/history/history-batches";
 
 export function usesAssetLibraryQuery(input: ListMediaAssetsInput) {
-  return input.sort !== undefined || input.query !== undefined || input.folderId !== undefined || input.projectId !== undefined
+  return input.sort !== undefined || input.query !== undefined || input.folderId !== undefined || input.projectId !== undefined || input.batchId !== undefined
     || input.classification !== undefined || input.managementStatus !== undefined || input.dateFrom !== undefined || input.dateTo !== undefined || input.model !== undefined
     || input.starred !== undefined || input.tagIds !== undefined || input.cursor?.startsWith("v1.");
 }
@@ -15,6 +16,7 @@ function filterIdentity(ownerEmail: string, input: ListMediaAssetsInput) {
     ownerEmail, type: input.type ?? null, category: input.category ?? null,
     query: input.query?.normalize("NFC") ?? "", folderId: input.folderId ?? null,
     projectId: input.projectId ?? null,
+    ...(input.batchId ? { batchId: input.batchId.toLowerCase() } : {}),
     classification: input.classification ?? null, managementStatus: input.managementStatus ?? null,
     dateFrom: input.dateFrom ?? null, dateTo: input.dateTo ?? null, model: input.model ?? null,
     starred: input.starred ?? null, tags: [...new Set(input.tagIds ?? [])].sort(), sort: input.sort ?? "latest",
@@ -60,6 +62,7 @@ export async function findAssetLibraryIds(ownerEmail: string, input: ListMediaAs
   if (input.dateFrom) conditions.push(Prisma.sql`a."createdAt" >= ${new Date(input.dateFrom)}::timestamp`);
   if (input.dateTo) conditions.push(Prisma.sql`a."createdAt" < ${new Date(input.dateTo)}::timestamp`);
   if (input.model) conditions.push(Prisma.sql`a.origin IN ('generation', 'legacy_generation') AND a.id IN (SELECT models."assetId" FROM (${assetModelRows(ownerEmail)}) models WHERE models."modelKey" = ${input.model})`);
+  if (input.batchId) conditions.push(Prisma.sql`a.id IN (${batchAssetIds(ownerEmail, input.batchId.toLowerCase(), input.type)})`);
   if (input.folderId === "root") conditions.push(Prisma.sql`a."folderId" IS NULL`);
   else if (input.folderId) conditions.push(Prisma.sql`a."folderId" = ${input.folderId}`);
   if (input.projectId === "root") conditions.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM "AssetProjectMembership" m WHERE m."assetId" = a.id AND m."ownerEmail" = ${ownerEmail})`);
@@ -80,6 +83,18 @@ export async function findAssetLibraryIds(ownerEmail: string, input: ListMediaAs
       : Prisma.sql`(${key}, a.id COLLATE "C") < (${boundary}, ${cursor.id}::text COLLATE "C")`);
   }
   return prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT a.id FROM "MediaAsset" a WHERE ${Prisma.join(conditions, " AND ")} ORDER BY ${key} ${order}, a.id COLLATE "C" ${order} LIMIT ${input.limit + 1}`);
+}
+
+function batchAssetIds(owner: string, id: string, media?: ListMediaAssetsInput["type"]) {
+  const tables = [
+    ["image", Prisma.sql`"ImageGeneration"`, Prisma.sql`"ImageGenerationImage"`],
+    ["video", Prisma.sql`"VideoGeneration"`, Prisma.sql`"VideoGenerationVideo"`],
+    ["audio", Prisma.sql`"AudioGeneration"`, Prisma.sql`"AudioGenerationAudio"`],
+  ] as const;
+  return Prisma.join(tables.filter(([type]) => !media || media === type).map(([type, record, output]) => Prisma.sql`
+    SELECT o."assetId" FROM ${record} g JOIN ${output} o ON o."generationId" = g.id
+    WHERE g."ownerEmail" = ${owner} AND g."requestId" IN (${batchIdsForOwner(owner, id, type)})
+  `), " UNION ALL ");
 }
 
 // Only output provenance counts. Assets used as inputs do not inherit that model.
