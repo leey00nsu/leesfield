@@ -2,7 +2,7 @@
 import { ResourceListLoading } from "@/shared/ui/resource-list-loading";
 
 import { useFormatter, useLocale, useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Plus, Pencil, Trash2, Workflow } from "lucide-react";
 import { useGenerationGraphList, useCreateGenerationGraph, useDeleteGenerationGraph, useSyncGenerationGraphCache } from "@/features/node-studio/hook/use-generation-graphs";
@@ -19,6 +19,8 @@ import { AppDialog, AppDialogContent, AppDialogTitle, AppDialogDescription, AppD
 import { cn } from "@/shared/lib/utils";
 
 type SpaceAction = { kind: "create" } | { kind: "rename" | "delete"; id: string; title: string };
+
+const subscribeToHydration = () => () => {};
 
 export function SpacesScreen() {
   const tListControls = useTranslations("common.listControls");
@@ -42,6 +44,8 @@ export function SpacesScreen() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"updateError" | "duplicateError" | null>(null);
+  const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
+  const createDisabled = !hydrated || busy;
   useEffect(() => { if (query.data) restoreSpaceListScroll(); }, [query.data]);
   const begin = (next: SpaceAction) => {
     setError(null);
@@ -115,7 +119,7 @@ export function SpacesScreen() {
           size="md"
           className="shrink-0 self-end"
           onClick={() => begin({ kind: "create" })}
-          disabled={busy}
+          disabled={createDisabled}
         >
           <Plus aria-hidden="true" />
           {t("new")}
@@ -124,7 +128,7 @@ export function SpacesScreen() {
       {error && !action ? <p role="alert" className="text-destructive">{t(error)}</p> : null}
       {query.isLoading ? <ResourceListLoading label={t("loading")} /> : null}
       {query.isError ? <AppCard variant="editorial-flat" radius="lg" className="p-8" role="alert"><p>{t("loadError")}</p><AppButton variant="surface" className="mt-4" onClick={() => void query.refetch()}>{t("retry")}</AppButton></AppCard> : null}
-      {!query.isLoading && !query.isError && !query.data?.length ? <AppResourceEmpty icon={<Workflow />} title={t("emptyTitle")} description={t("emptyDescription")}><AppButton variant="brand" onClick={() => begin({ kind: "create" })} disabled={busy}>{t("create")}</AppButton></AppResourceEmpty> : null}
+      {!query.isLoading && !query.isError && !query.data?.length ? <AppResourceEmpty icon={<Workflow />} title={t("emptyTitle")} description={t("emptyDescription")}><AppButton variant="brand" onClick={() => begin({ kind: "create" })} disabled={createDisabled}>{t("create")}</AppButton></AppResourceEmpty> : null}
       {!query.isLoading && !query.isError && Boolean(query.data?.length) && spaces.length === 0 ? <AppResourceEmpty icon={<Workflow />} title={tListControls("noResults")} description={t("noResults")}><AppButton variant="surface" onClick={() => setSearch("")}>{t("clearSearch")}</AppButton></AppResourceEmpty> : null}
       {spaces.length ? <AppResourceList aria-label={t("title")}>
         {spaces.map((space) => <div key={space.id} role="listitem">

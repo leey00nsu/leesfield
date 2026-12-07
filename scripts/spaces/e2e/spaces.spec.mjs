@@ -1439,15 +1439,30 @@ test.describe("Spaces native editor Chromium regression", () => {
     const errors = attachErrorCapture(page);
     const ids = [];
     let title = `Spaces lifecycle ${test.info().project.name} ${Date.now()}`;
+    const newSpace = page.getByRole("button", { name: /^New space$/i });
     try {
       const before = (await (await page.request.get("/api/generation-graphs")).json()).graphs;
-      await page.goto("/spaces", { waitUntil: "domcontentloaded" });
+      const scripts = url => url.pathname.startsWith("/_next/static/") && url.pathname.endsWith(".js");
+      const { promise: scriptsMayLoad, resolve: releaseScripts } = Promise.withResolvers();
+      const delayScript = async route => {
+        await scriptsMayLoad;
+        await route.fallback();
+      };
+      await page.route(scripts, delayScript);
+      try {
+        await page.goto("/spaces", { waitUntil: "commit" });
+        await expect(newSpace).toBeDisabled();
+      } finally {
+        releaseScripts();
+        await page.unroute(scripts, delayScript);
+      }
+      await expect(newSpace).toBeEnabled();
       await expect(page.getByRole("heading", { name: "Spaces", exact: true })).toBeVisible();
       await expect(page.locator('[data-app-brand-logo]')).toBeVisible();
       await expect(page.locator('[data-space-canvas]')).toHaveCount(0);
       const after = (await (await page.request.get("/api/generation-graphs")).json()).graphs;
       expect(after.map((graph) => graph.id).sort()).toEqual(before.map((graph) => graph.id).sort());
-      await page.getByRole("button", { name: /^New space$/i }).click();
+      await newSpace.click();
       const dialog = page.getByRole("dialog");
       await fillEditor(dialog.getByRole("textbox", { name: "Space name" }), title);
       const created = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/generation-graphs");

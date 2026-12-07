@@ -57,6 +57,11 @@ export function createRunMetrics(output) {
       try {
         const readiness = JSON.parse(await readFile(join(output, "readiness.json"), "utf8"));
         report.editorReadiness = { ready: readiness.ready, durationMs: readiness.durationMs };
+        for (const name of ["mediaEdits", "executions", "spaceCopy", "outputs"]) {
+          const route = readiness.preparedRoutes?.[name];
+          if (!route) continue;
+          (report.editorReadiness.preparedRoutes ??= {})[name] = { ready: route.ready, durationMs: route.durationMs };
+        }
       } catch (error) { if (error.code !== "ENOENT") throw error; }
       report.storage = storage ?? null;
       report.durationMs = Date.now() - started;

@@ -12,6 +12,7 @@ async function prepareEditor(config) {
   const cookie = await sealData({ isLoggedIn: true, adminEmail: `spaces-readiness-${randomUUID()}@localhost` }, { password: process.env.SESSION_PASSWORD });
   const api = await request.newContext({ baseURL: base.origin, extraHTTPHeaders: { Origin: base.origin, Cookie: "leesfield_session=" + cookie } });
   const diagnostics = createHmrDiagnostics(), started = Date.now();
+  const preparedRoutes = {};
   let browser, graphId, ready = false;
   try {
     const created = await api.post("/api/generation-graphs", { data: { title: "Editor readiness" } });
@@ -34,6 +35,29 @@ async function prepareEditor(config) {
     await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });
     await page.getByRole("button", { name: "Space settings", exact: true }).click();
     await expect(page.getByRole("switch", { name: "Show model settings on nodes", exact: true })).toBeEnabled({ timeout: 8_000 });
+
+    // Compile routes that have blocked first use under parallel load.
+    // Next's OPTIONS handler neither submits work nor copies a graph.
+    const graphPath = `/api/generation-graphs/${graphId}`;
+    const nodePath = `${graphPath}/nodes/${randomUUID()}`;
+    const routes = [
+      ["mediaEdits", `${nodePath}/media-edits`, "POST"],
+      ["executions", `${nodePath}/executions`, "POST"],
+      ["spaceCopy", `${graphPath}/copy`, "POST"],
+      ["outputs", `${nodePath}/outputs`, "GET"],
+    ];
+    for (const [name, endpoint, method] of routes) {
+      const routeStarted = Date.now();
+      let routeReady = false;
+      try {
+        const response = await api.fetch(endpoint, { method: "OPTIONS" });
+        expect(response.status(), `Isolated ${name} route readiness`).toBe(204);
+        expect(response.headers().allow?.split(/\s*,\s*/), `Isolated ${name} route supports ${method}`).toContain(method);
+        routeReady = true;
+      } finally {
+        preparedRoutes[name] = { ready: routeReady, durationMs: Date.now() - routeStarted };
+      }
+    }
     ready = true;
     process.stdout.write(`Isolated editor ready in ${Date.now() - started}ms\n`);
   } finally {
@@ -43,7 +67,9 @@ async function prepareEditor(config) {
     } finally {
       await api.dispose();
       const output = process.env.SPACES_E2E_OUTPUT_DIR;
-      if (output) await writeFile(path.join(output, "readiness.json"), JSON.stringify({ ready, durationMs: Date.now() - started, hmr: diagnostics.snapshot() }, null, 2));
+      if (output) await writeFile(path.join(output, "readiness.json"), JSON.stringify({
+        ready, durationMs: Date.now() - started, preparedRoutes, hmr: diagnostics.snapshot(),
+      }, null, 2));
     }
   }
 }
