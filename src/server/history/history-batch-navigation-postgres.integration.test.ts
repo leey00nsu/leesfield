@@ -52,6 +52,13 @@ describe.skipIf(!postgresIntegrationEnabled)("owner batch history and assets", (
     imageAsset = image.id;
     const generation = await prisma.imageGeneration.findUniqueOrThrow({ where: { requestId: requests[1] } });
     await prisma.imageGenerationImage.create({ data: { generationId: generation.id, assetId: image.id, url: image.storageUrl! } });
+    const foreignImage = await prisma.mediaAsset.create({ data: { ownerEmail: other, type: "image", origin: "generation",
+      mimeType: "image/png", storageProvider: "leemage", storageObjectId: randomUUID(), storageUrl: "https://example.test/private.png",
+    } });
+    const blueGeneration = await prisma.imageGeneration.findUniqueOrThrow({ where: { requestId: requests[2] } });
+    await prisma.imageGenerationImage.create({ data: { generationId: blueGeneration.id, assetId: foreignImage.id, url: foreignImage.storageUrl! } });
+    const hiddenGeneration = await prisma.imageGeneration.findUniqueOrThrow({ where: { requestId: hidden } });
+    await prisma.imageGenerationImage.create({ data: { generationId: hiddenGeneration.id, url: "https://example.test/hidden.png" } });
     const clip = await prisma.mediaAsset.create({ data: { ownerEmail: owner, type: "video", origin: "generation",
       mimeType: "video/mp4", storageProvider: "leemage", storageObjectId: randomUUID(), storageUrl: "https://example.test/clip.mp4",
     } });
@@ -65,7 +72,7 @@ describe.skipIf(!postgresIntegrationEnabled)("owner batch history and assets", (
     await prisma.imageGeneration.deleteMany({ where: { ownerEmail: owner } });
     await prisma.videoGeneration.deleteMany({ where: { ownerEmail: owner } });
     await prisma.audioGeneration.deleteMany({ where: { ownerEmail: owner } });
-    await prisma.mediaAsset.deleteMany({ where: { ownerEmail: owner } });
+    await prisma.mediaAsset.deleteMany({ where: { ownerEmail: { in: [owner, other] } } });
     await prisma.assetProject.deleteMany({ where: { ownerEmail: owner } });
     await prisma.externalImageBatch.deleteMany({ where: { id: { in: [batchId, foreignBatch, videoBatch] } } });
     await prisma.apiKey.deleteMany({ where: { ownerEmail: owner } });
@@ -123,6 +130,12 @@ describe.skipIf(!postgresIntegrationEnabled)("owner batch history and assets", (
       expect(new Set(seen)).toEqual(new Set([single, audio, "batch:" + batchId, "batch:" + videoBatch]));
     }
     expect((await readHistory({ groupBatches: "true", prompt: "red cat" })).items)
-      .toMatchObject([{ batchGroup: { id: batchId, matchingRuns: 1, total: 500 } }]);
+      .toMatchObject([{ batchGroup: { id: batchId, matchingRuns: 1, total: 500 }, thumbnailUrl: "https://example.test/cat.png" }]);
+    expect((await readHistory({ groupBatches: "true", prompt: "blue cat" })).items)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: `batch:${batchId}`, thumbnailUrl: null })]));
+    expect((await readHistory({ groupBatches: "true", hidden: "true" })).items)
+      .toMatchObject([{ id: `batch:${batchId}`, thumbnailUrl: "https://example.test/hidden.png" }]);
+    expect((await readHistory({ groupBatches: "true", type: "video" })).items)
+      .toMatchObject([{ id: `batch:${videoBatch}`, thumbnailUrl: null }]);
   });
 });

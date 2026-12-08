@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HistoryList } from "@/features/generation-history/ui/history-list";
@@ -54,21 +54,32 @@ afterEach(() => {
 });
 
 describe("HistoryList", () => {
-  it("loads a collapsed batch's runs on expansion with the parent filters", async () => {
+  it("renders batches alongside standalone results and keeps the action after a failed preview", async () => {
     const id = "b588f853-051e-4aaf-b590-d2351b7dcb65";
     const row = { id: "one", type: "image" as const, status: "completed" as const, prompt: "Foodle cat",
       model: "foodle", createdAt: "2026-12-07T00:00:00Z", resultUrl: null, thumbnailUrl: null, errorMessage: null };
-    const requests = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
-      items: [{ ...row, batch: { batchId: id, comboKey: "one", position: 0, total: 220, ordinal: 1 } }],
-      total: 1, nextCursor: null,
-    }));
-    renderWithIntl(<HistoryList items={[{ ...row, id: "batch:" + id, batchGroup: { id, matchingRuns: 1, total: 220 } }]}
-      groupFilters={{ sort: "date_asc", prompt: "cat", status: "completed" }} onSelectItem={vi.fn()}/>);
-    expect(requests).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByText("생성 배치 · 220건"));
-    expect(await screen.findByText("배치 · 1 / 220")).toBeInTheDocument();
-    const url = new URL(String(requests.mock.calls[0]?.[0]), location.origin);
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ batchId: id, sort: "date_asc", prompt: "cat", status: "completed" });
+    const batchGroup = { id, matchingRuns: 1, total: 220 };
+    const onOpenBatch = vi.fn();
+    renderWithIntl(<HistoryList items={[
+      row,
+      { ...row, id: `batch:${id}`, thumbnailUrl: "/representative.png", batchGroup },
+      { ...row, id: "batch:other", type: "video", batchGroup: { id: "other", matchingRuns: 8, total: 8 } },
+    ]} onOpenBatch={onOpenBatch} />);
+    const gallery = screen.getByTestId("history-gallery-grid");
+    const stack = within(gallery).getByRole("button", { name: "이미지 생성 배치 220건 열기" });
+    const videoStack = within(gallery).getByRole("button", { name: "비디오 생성 배치 8건 열기" });
+    expect(gallery.children).toHaveLength(3);
+    expect(stack).toHaveClass("aspect-square");
+    expect(stack).not.toHaveClass("col-span-full");
+    expect(within(videoStack).getByTestId("history-batch-preview-fallback")).toBeInTheDocument();
+    const image = stack.querySelector("img");
+    expect(image).toHaveAttribute("src", "/representative.png");
+    fireEvent.error(image!);
+    expect(within(stack).getByTestId("history-batch-preview-fallback")).toBeInTheDocument();
+    expect(within(stack).getByText("220건")).toBeInTheDocument();
+    stack.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onOpenBatch).toHaveBeenCalledExactlyOnceWith(batchGroup);
   });
   it("renders every result in one uniform grid tile", () => {
     mockMatchMedia({ isMdUp: true, isXlUp: false });

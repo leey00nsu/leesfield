@@ -30,6 +30,8 @@ describe("asset library project actions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cafe", hidden: true }));
     await waitFor(() => expect(listMediaAssets).toHaveBeenLastCalledWith(undefined, null, expect.any(AbortSignal), undefined,
       expect.objectContaining({ batchId: id, projectId: "project" })));
+    fireEvent.click(screen.getByRole("button", { name: /^필터(?:$|\s)/ }));
+    expect(screen.getByRole("textbox", { name: "배치 ID" })).toHaveAttribute("placeholder", "배치 ID");
   });
   it("clears the common search input and preserves project filters", async () => {
     setup(); await screen.findByRole("button", { name: "Name one" });

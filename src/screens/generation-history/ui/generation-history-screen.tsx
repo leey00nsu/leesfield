@@ -7,11 +7,12 @@ import { AppSelectRoot, AppSelectTrigger, AppSelectValue, AppSelectContent, AppS
 import { VariantImage } from "@/shared/media-assets/variant-image";
 import { AppPageShell } from "@/shared/ui/app-page-shell";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppMediaDetailDialog, AppMediaDetailBackdrop, useMediaDetailDialog } from "@/shared/ui/app-media-detail-dialog";
 import { MediaAssetDetailPanel } from "@/features/media-assets/ui/media-asset-detail-panel";
 import { GenerationAudioPreview, useGenerationDetailTabs } from "@/features/generation-history/lib/use-generation-detail-tabs";
 import {
+  ArrowLeft,
   Download,
   Trash2,
   Loader2,
@@ -47,6 +48,7 @@ import { useDebouncedValue } from "@/shared/lib/hooks/use-debounced-value";
 
 type HistoryStatusFilter =
   "all" | Extract<GenerationHistoryStatus, "completed" | "failed">;
+type OpenedBatch = NonNullable<GenerationHistoryItem["batchGroup"]>;
 
 export function GenerationHistoryScreen({ historyLink, initialBatchId }: { historyLink?: { id: string; type: "image" | "video" | "audio"; origin: "generation" | "edit" }; initialBatchId?: string }) {
   const tListControls = useTranslations("common.listControls");
@@ -64,6 +66,10 @@ export function GenerationHistoryScreen({ historyLink, initialBatchId }: { histo
   const [searchInput, setSearchInput] = useState("");
   const [batchId, setBatchId] = useState(initialBatchId);
   const [groupBatches, setGroupBatches] = useState(false);
+  const [openedBatch, setOpenedBatch] = useState<OpenedBatch | null>(null);
+  const galleryRef = useRef<HTMLDivElement>(null);
+  const backToGalleryRef = useRef<HTMLButtonElement>(null);
+  const restoreBatchFocus = useRef<string | null>(null);
   const [selectedItem, setSelectedItem] =
     useState<GenerationHistoryItem | null>(null);
   const [dismissedLink, setDismissedLink] = useState<string | null>(null);
@@ -80,7 +86,7 @@ export function GenerationHistoryScreen({ historyLink, initialBatchId }: { histo
   const activeItem = selectedItem ?? (dismissedLink !== historyLink?.id ? linkedRecord.data : null);
   const debouncedQuery = useDebouncedValue(searchInput, 350);
   const query = debouncedQuery.trim();
-  const { items, isLoading, isFetchingNextPage, hasNextPage, error, sentinelRef, removeItem, retry } =
+  const { items, total, isLoading, isFetchingNextPage, hasNextPage, error, sentinelRef, removeItem, loadMore, retry } =
     useGenerationHistoryList({
       type,
       sort,
@@ -96,11 +102,34 @@ export function GenerationHistoryScreen({ historyLink, initialBatchId }: { histo
   const displayItems = items.map((item) => ({ ...item, hidden }));
   const hasFilteredState = query.length > 0 || model !== "all" || statusFilter !== "all" || hidden || !!batchId;
   const applyBatchId = (id: string | undefined) => {
+    setOpenedBatch(null);
     setBatchId(id);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("batchId", id); else url.searchParams.delete("batchId");
     window.history.replaceState(null, "", url);
   };
+  const openBatch = (group: OpenedBatch) => {
+    applyBatchId(group.id);
+    setOpenedBatch(group);
+  };
+  const returnToGallery = () => {
+    restoreBatchFocus.current = openedBatch?.id ?? null;
+    applyBatchId(undefined);
+  };
+
+  useEffect(() => {
+    if (openedBatch) backToGalleryRef.current?.focus();
+  }, [openedBatch]);
+
+  useEffect(() => {
+    const previousId = restoreBatchFocus.current;
+    const gallery = galleryRef.current;
+    if (!previousId || !gallery || batchId || isLoading) return;
+    restoreBatchFocus.current = null;
+    const previousCard = Array.from(gallery.querySelectorAll<HTMLButtonElement>("[data-history-batch-id]"))
+      .find(card => card.dataset.historyBatchId === previousId);
+    (previousCard ?? gallery).focus();
+  }, [batchId, isLoading]);
 
   return (
     <AppPageShell className="relative flex flex-col gap-6">
@@ -242,7 +271,23 @@ export function GenerationHistoryScreen({ historyLink, initialBatchId }: { histo
         ><AppMediaFitControl value={fit} onChange={setFit} /></AppFilterToolbar>
       </section>
 
-      <div className="w-full">
+      <div ref={galleryRef} tabIndex={-1} role="region" className="w-full" aria-label={openedBatch
+        ? tHistory("batch.groupTitle", { total: openedBatch.total })
+        : tHistory("batch.backToGallery")}>
+        {openedBatch && (
+          <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <AppButton ref={backToGalleryRef} type="button" variant="surface" size="sm" onClick={returnToGallery}>
+              <ArrowLeft aria-hidden="true" />
+              {tHistory("batch.backToGallery")}
+            </AppButton>
+            <h2 className="text-sm font-semibold">{tHistory("batch.groupTitle", { total: openedBatch.total })}</h2>
+            {!isLoading && !error && total !== openedBatch.total && (
+              <span className="text-sm text-muted-foreground">
+                {tHistory("batch.matchingRuns", { count: total })}
+              </span>
+            )}
+          </div>
+        )}
         {error && items.length === 0 ? (
           <div className="rounded-2xl border border-red-500/20 bg-red-500/10 px-6 py-4 text-sm text-red-200">
             {tHistory("error")}
@@ -251,7 +296,7 @@ export function GenerationHistoryScreen({ historyLink, initialBatchId }: { histo
         ) : (
           <HistoryList autoplay={autoplay} fit={fit}
             items={displayItems}
-            groupFilters={{ model: model === "all" ? undefined : model, prompt: query, status: statusFilter, sort, hidden }}
+            onOpenBatch={openBatch}
             isLoading={isLoading && items.length === 0}
             onDeleteItem={removeItem}
             onSelectItem={setSelectedItem}
@@ -271,6 +316,11 @@ export function GenerationHistoryScreen({ historyLink, initialBatchId }: { histo
               className="h-8 w-full max-w-xs"
             />
             {error && <AppButton variant="surface" onClick={() => void retry()}>{tCommonActions("retry")}</AppButton>}
+            {openedBatch && hasNextPage && !error && (
+              <AppButton type="button" variant="surface" disabled={isFetchingNextPage} onClick={() => void loadMore()}>
+                {tHistory("batch.loadMore")}
+              </AppButton>
+            )}
             {isFetchingNextPage && (
               <div role="status" aria-label={tCommonActions("loading")} className="flex h-12 items-center justify-center">
                 <Loader2 aria-hidden="true" className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none" />

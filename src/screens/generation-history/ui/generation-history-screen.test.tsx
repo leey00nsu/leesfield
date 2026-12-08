@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
 import { GenerationHistoryScreen } from "@/screens/generation-history/ui/generation-history-screen";
 import { renderWithIntl } from "@/test-utils/intl";
 import { composeCinemaPrompt } from "@/shared/cinema/cinema-prompt";
@@ -79,26 +80,27 @@ it("shows every typed edit input and its settings while explaining that no promp
   expect(screen.getByText("15.021 s")).toBeInTheDocument();
 });
 
-vi.mock("@/features/generation-history/ui/history-list", () => ({
-  HistoryList: ({
-    onSelectItem,
-    items,
-  }: {
-    items: unknown[];
-    onSelectItem?: (item: typeof detailFixture) => void;
-  }) => (
-    <div>
-      <span data-testid="history-items-count">{items.length}</span>
-      <button
-        type="button"
-        data-testid="history-list"
-        onClick={() => onSelectItem?.((items[0] as typeof detailFixture) ?? detailFixture)}
-      >
-        open detail
-      </button>
-    </div>
-  ),
-}));
+vi.mock("@/features/generation-history/ui/history-list", async original => {
+  const { HistoryList } = await original<typeof import("@/features/generation-history/ui/history-list")>();
+  return {
+    HistoryList: (props: ComponentProps<typeof HistoryList>) => {
+      const { items, onSelectItem } = props;
+      if (items.some(item => item.batchGroup)) return <HistoryList {...props} />;
+      return (
+        <div>
+          <span data-testid="history-items-count">{items.length}</span>
+          <button
+            type="button"
+            data-testid="history-list"
+            onClick={() => onSelectItem?.(items[0] ?? { ...detailFixture, inputImages: [...detailFixture.inputImages] })}
+          >
+            open detail
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
 describe("GenerationHistoryScreen", () => {
   beforeEach(() => {
@@ -152,6 +154,92 @@ describe("GenerationHistoryScreen", () => {
     await user.click(screen.getByRole("button", { name: "검색" }));
     fireEvent.change(screen.getByPlaceholderText('프롬프트 검색…'),{target:{value:'rain'}});
     await waitFor(()=>expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({query:'',model:'test-model',prompt:'rain'})));
+  });
+
+  it("labels the batch ID and keeps validation, apply, and clear working", async () => {
+    useGenerationHistoryListMock.mockReturnValue({
+      items: [],
+      isLoading: false,
+      sentinelRef: { current: null },
+      removeItem: vi.fn(),
+    });
+    const id = "b588f853-051e-4aaf-b590-d2351b7dcb65";
+    const user = userEvent.setup();
+    renderWithIntl(<GenerationHistoryScreen />);
+
+    await user.click(screen.getByRole("button", { name: "필터" }));
+    const batchInput = screen.getByRole("textbox", { name: "배치 ID" });
+    expect(batchInput).toHaveAttribute("placeholder", "배치 ID");
+    expect(screen.getByText("배치 ID")).toBeVisible();
+
+    fireEvent.change(batchInput, { target: { value: "invalid" } });
+    await user.click(screen.getByRole("button", { name: "적용" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("올바른 배치 ID를 입력하세요.");
+    expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({ batchId: undefined }));
+
+    fireEvent.change(batchInput, { target: { value: id } });
+    await user.click(screen.getByRole("button", { name: "적용" }));
+    expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({ batchId: id }));
+
+    const appliedInput = screen.getByRole("textbox", { name: "배치 ID" });
+    await user.clear(appliedInput);
+    await user.click(screen.getByRole("button", { name: "적용" }));
+    expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({ batchId: undefined }));
+  });
+
+  it("opens a batch through the existing gallery query and restores filters and focus on return", async () => {
+    const id = "b588f853-051e-4aaf-b590-d2351b7dcb65";
+    const group = { ...detailFixture, id: `batch:${id}`, batchGroup: { id, matchingRuns: 2, total: 220 } };
+    const loadMore = vi.fn();
+    let batchError = false;
+    useGenerationHistoryListMock.mockImplementation(({ batchId, groupBatches }) => ({
+      items: batchId ? (batchError ? [] : [detailFixture]) : groupBatches ? [group] : [detailFixture],
+      total: 2,
+      isLoading: false,
+      isFetchingNextPage: false,
+      hasNextPage: Boolean(batchId) && !batchError,
+      error: batchId && batchError ? "request failed" : null,
+      sentinelRef: { current: null },
+      removeItem: vi.fn(),
+      loadMore,
+      retry: vi.fn(),
+    }));
+    const user = userEvent.setup();
+    renderWithIntl(<GenerationHistoryScreen />);
+
+    await user.click(screen.getByRole("button", { name: "검색" }));
+    await user.type(screen.getByRole("searchbox"), "rain");
+    await waitFor(() => expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: "rain" })));
+    await user.click(screen.getByRole("button", { name: "필터" }));
+    await user.click(screen.getByRole("checkbox", { name: "배치로 묶어 보기" }));
+    await user.keyboard("{Escape}");
+
+    const stack = screen.getByRole("button", { name: "이미지 생성 배치 220건 열기" });
+    stack.focus();
+    await user.keyboard("{Enter}");
+    expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      batchId: id, groupBatches: false, prompt: "rain", sort: "date_desc",
+    }));
+    expect(new URL(location.href).searchParams.get("batchId")).toBe(id);
+    const back = screen.getByRole("button", { name: "전체 갤러리" });
+    expect(back).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "생성 배치 · 220건" })).toBeVisible();
+    expect(screen.getByText("실행 2건")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "배치 실행 더 보기" }));
+    expect(loadMore).toHaveBeenCalledOnce();
+
+    await user.click(back);
+    expect(useGenerationHistoryListMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      batchId: undefined, groupBatches: true, prompt: "rain", sort: "date_desc",
+    }));
+    expect(screen.getByRole("button", { name: "이미지 생성 배치 220건 열기" })).toHaveFocus();
+
+    batchError = true;
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "다시 시도" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "전체 갤러리" }));
+    expect(screen.getByRole("button", { name: "이미지 생성 배치 220건 열기" })).toHaveFocus();
+    expect(new URL(location.href).searchParams.has("batchId")).toBe(false);
   });
 
   it("shows an audio filter and requests audio history when selected", async () => {

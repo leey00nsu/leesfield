@@ -1,5 +1,6 @@
 import { PromptPresetInputText } from "@/entities/prompt-preset/ui/generation-prompt-preset-chip";
 import { AppExpandableText } from "@/shared/ui/app-expandable-text";
+import { fn } from "storybook/test";
 import { storybookImage } from "@/test-utils/fixtures/storybook-media";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { GenerationHistoryItem } from "@/entities/generation/model/types";
@@ -78,6 +79,7 @@ const historyItems: GenerationHistoryItem[] = [
 const meta = {
   title: "Project Design/History/HistoryList",
   component: HistoryList,
+  parameters: { nextjs: { appDirectory: false } },
   decorators: [
     (Story) => (
       <div className="min-h-screen bg-background-dark p-8 text-white">
@@ -94,6 +96,28 @@ type Story = StoryObj<typeof meta>;
 export const Gallery: Story = {
   args: {
     items: historyItems,
+  },
+};
+
+export const BatchGallery: Story = {
+  args: {
+    onOpenBatch: fn(),
+    items: [
+      historyItems[0]!,
+      {
+        ...historyItems[0]!,
+        id: "batch:images",
+        resultUrl: null,
+        thumbnailUrl: "/assets/cinema/palette-cool-blue.webp",
+        batchGroup: { id: "images", total: 220, matchingRuns: 220 },
+      },
+      { ...historyItems[5]!, resultUrl: "/assets/cinema/palette-warm-gold.webp", thumbnailUrl: "/assets/cinema/palette-warm-gold.webp" },
+      {
+        ...historyItems[2]!,
+        id: "batch:audio",
+        batchGroup: { id: "audio", total: 8, matchingRuns: 8 },
+      },
+    ],
   },
 };
 
